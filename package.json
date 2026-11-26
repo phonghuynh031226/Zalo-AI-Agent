@@ -1,0 +1,28 @@
+{
+  "name": "zalo-ai-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Trợ lý AI Zalo cho chủ nhà hàng",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24.11.1 <25"
+  },
+  "scripts": {
+    "typecheck": "pnpm --filter @zalo/server typecheck",
+    "lint": "eslint apps/server",
+    "build": "pnpm --filter @zalo/server build",
+    "test": "vitest run",
+    "dev": "pnpm --filter @zalo/server dev",
+    "start": "pnpm --filter @zalo/server start",
+    "admin": "pnpm --filter @zalo/server admin",
+    "poc": "pnpm --filter @zalo/server poc"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "eslint": "10.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}
