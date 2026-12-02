@@ -140,3 +140,42 @@ Bộ kiểm thời gian bảo thủ hỗ trợ độ lệch nguyên phút/giờ 
 - Mọi gửi nhắc/digest/boot/chat dùng cùng pacing/rate gateway; chỉ private owner binding còn active ngay trước send. Không đảm bảo gửi đúng từng giây hay exactly-once. Offline lâu/queue dài có thể làm missed; không tăng send rate để né hạn mức Zalo.
 - Log chỉ jobId/status/code/runAt/attempts và ID nội bộ; không nội dung/UID/key. Metadata job giữ để idempotency; nội dung terminal được dọn sau30ngày khi app dọn dữ liệu. Notes giữ tới khi chủ xóa. Purge customer xóa cả jobs/link note/cooldown; không tự xóa backup của người vận hành.
 - Thử riêng trên tài khoản bot và các chủ thử đã cấp quyền, không dùng nhóm hoặc người thứ ba. Bộ PoC cũ vẫn độc lập; không cần chạy `pnpm poc` để dùng4a.
+
+
+## Vào nhóm bằng link qua chat riêng — 27/11/2026
+
+Chỉ thử nhóm bạn sở hữu/được phép và tài khoản bot đã có phiên. Server phải chạy bản build mới trên codex/phase-4b; không chạy PoC cùng lúc, không cần terminal cho từng phép thử. Agent chỉ kiểm bằng API giả; nghiệm thu live dưới đây do người dùng thực hiện, không coi test pass là đã join thật.
+
+1. Từ Zalo điện thoại của chủ active, nhắn riêng bot một link nhóm thử https://zalo.me/g/<mã> (có thể kèm “Vào nhóm này”). Bot phải hiện tên, số thành viên nếu có và hỏi xác nhận; kiểm danh sách nhóm xác nhận bot chưa tự tham gia trước khi bạn đồng ý.
+2. Nhắn **đồng ý** (hoặc ok/gửi). Kiểm trên client Zalo rằng bot đã vào. Bot chỉ báo “Đã vào” khi một lượt đọc group info tìm thấy UID bot, nếu thiếu dữ liệu phải báo chưa xác minh; bạn quan sát thực tế là bằng chứng cuối. Không tự gửi lại để lấy kết quả.
+3. Nhóm bật duyệt: xem bot có báo nhóm cần duyệt ở preview không. Sau xác nhận, quản trị kiểm yêu cầu trên Zalo và duyệt thủ công nếu có. SDK240 chỉ là tín hiệu cần duyệt, không đủ khẳng định đã tạo request; bot không polling/theo dõi sự kiện được duyệt trong bản này.
+4. Với nhóm thử khác, gửi link rồi **hủy** hoặc **không**: không được gọi join. Gửi link khác khi đang pending: bot yêu cầu xử lý yêu cầu cũ, không đổi nội dung preview âm thầm.
+5. Gửi link, đợi quá 5 phút rồi đồng ý: báo hết hạn, không join. Gửi lại ok nhiều lần/tin trùng: không join lại. Restart giữa một action sending được phục hồi thành unknown, không replay; trường hợp crash/timeouts kiểm bằng test giả, không cố tạo lỗi tài khoản thật.
+6. Người chưa cấp quyền, tin nhóm, tin self, chủ khác xác nhận yêu cầu của bạn hoặc chủ đã bị khóa: không được dùng action đó. Nhóm/link có query/hash, nhiều link, tên miền giả phải từ chối local; số/link không lọt vào request AI/history hay log. Hostname URL mã hóa cũng phải qua parser local.
+7. Khi gặp timeout/thiếu bằng chứng membership: kiểm Zalo thủ công. Kết quả sending/unknown của cùng bot account/nhóm chặn xác nhận lại từ cả chủ khác; nhóm khác vẫn dùng được sau unknown. Không retry tự động, không tạo loop thử.
+8. Hạn mức và breaker dùng test giả. Muốn đổi hạn mức: GROUP_JOIN_CONFIRM_SECONDS=300, GROUP_JOINS_PER_DAY=3, GROUP_JOINS_SYSTEM_PER_DAY=10 mặc định. Nếu thật bị captcha/hạn chế thì dừng, Admin kiểm tra rồi mở breaker local bằng lệnh reset-group-join-breaker có xác nhận; không đổi tài khoản/API/version để né hạn chế.
+
+Không triển khai friend events/auto accept theo yêu cầu mới; gửi nhóm/tag/lịch nhóm/kết bạn/xóa bạn qua chat cũng không nằm trong lượt join này. Các chức năng PoC riêng giữ nguyên. Không ghi UID/link/tên nhóm thật vào tài liệu kết quả; chỉ ghi thời điểm, bước, status đã che và quan sát giao diện.
+
+
+## Luồng v2 tự thực hiện — thay luồng xác nhận join phía trên
+
+Người dùng chốt: gửi link/số là làm ngay; nhắn/đặt lịch nhóm cũng làm luôn khi đủ dữ liệu, chỉ hỏi khi nhóm/người/giờ chưa rõ. Bot phải chạy bản v2 trên nhánh codex/phase-4b. Không dùng pnpm poc và không nhập ok để kích hoạt lại hành động cũ.
+
+1. Gửi riêng link nhóm thử được phép: không hỏi xác nhận, chỉ một join nếu chưa là thành viên. Khi có bằng chứng membership phải báo Nhóm1/tên. Link lặp giữ số, không tạo nhóm2. Với nhóm cần duyệt: sau admin duyệt, gửi lại link chỉ đọc membership và cấp số, không gửi join lần nữa.
+2. Gửi link nhóm khác: nhận Nhóm2/tên. /nhom xem danh sách; số không đổi sau restart. Chủ khác không được dùng nhóm của bạn.
+3. Gửi riêng số nick phụ bạn sở hữu: có tra cứu và một lời mời, báo tên/số che. Nhận/chấp nhận thật kiểm từ client hai nick; requested không có nghĩa là đã thành bạn. Không thử người lạ/hàng loạt. Số không tìm được trả lời trung tính, unknown không gửi lại. Không có friend-events/autoaccept listener.
+4. Nhắn “Nhắn ngay nhóm 1: chuẩn bị nguyên liệu sớm”: kiểm có tag @All thật. Nhắn “Nhắn ngay nhóm 1 tag Hùng: 9h lau sàn”: kiểm đúng UID và chỉ tag người, gửi ngay;9h giữ trong nội dung. Không cần ok.
+5. Nhắn “8h ngày mai nhắn vô nhóm 1 chuẩn bị nguyên liệu sớm”: chỉ tạo lịch, không gửi ngay; kiểm bot báo ngày/giờ đúng Asia/Ho_Chi_Minh. /lich thấy mã; /huy-lich <mã> hủy trước giờ. Thử một lịch ngắn có giờ/ngày tương lai rõ ràng để nghiệm thu lúc gửi từ điện thoại.
+6. Tên trùng hoặc gần giống: trước khi chọn chưa được gửi/tạo lịch. Chọn số thật trong roster, kiểm tag đúng người; lệnh sau dùng bí danh đã chọn. Hùng/Hưng không tự đánh đồng; alias UID đã rời nhóm phải hỏi lại. Roster thiếu hoặc >50 không được tự coi một tên là duy nhất. Nếu không xác định được thì hủy và sửa tên/nhóm, không đoán.
+7. Khi chỉ có một nhóm, “tag Hùng nhắc lau sàn vào 9h” dùng nhóm đó và gửi ngay nội dung có9h. Nhiều nhóm thì hỏi nhóm bằng lựa chọn. Thiếu ngày cho giờ gửi thì hỏi lại; trả lời “ngày mai” có thể hoàn thiện yêu cầu. Gửi link/số/lệnh mới phải hủy lựa chọn cũ, không được biến link mới thành nội dung gửi nhóm.
+8. Các ca gây lỗi kiểm bằng mock/tempDB: member rời trước giờ ->failed/báo chủ, revoke ->không gửi; restart sending->unknown không gửi lại; tin trùng ->một sideeffect; explicit nhóm0/nhóm không thuộc khách ->từ chối; quota/breaker/late restriction; AI hints không số/link/UID/nội dung. Không cố gây CAPTCHA hay timeout trên tài khoản thật.
+
+Tự động @All là hành vi đã được chủ yêu cầu. Chỉ thử nhóm được phép; đầu ra thành công vẫn cần quan sát UI/notification thật. Agent chưa tự gửi tin nhóm, lời mời hoặc link thật để thay người dùng nghiệm thu.
+
+## Kiểm thử vai trò chủ cửa hàng
+
+1. Trên Dashboard, chọn `Chủ cửa hàng — không gửi lời mời kết bạn` khi cấp quyền và nhập UID qua ô bảo mật.
+2. Từ tài khoản đó, thử nhắn nhóm, ghi chú, đặt lịch và hỏi giờ: các chức năng phải hoạt động như owner.
+3. Gửi một số điện thoại để kết bạn: bot phải từ chối rõ ràng, không gọi lookup/request và không ghi số vào lịch sử.
+4. Có thể cấp qua CLI: `pnpm admin add-store-manager --customer <mã-khách> --uid-stdin`; UID đọc từ stdin, không in ra log.

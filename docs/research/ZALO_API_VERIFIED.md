@@ -148,3 +148,72 @@ Code CLI độc lập `src/poc/` dùng các symbol trên, không thêm API vào 
 `utils.request` đọc Location ở mọi HTTP status, không chỉ3xx; PoC chặn cả Location ở200 trước khi SDK theo link. API-version detection có thể nuốt lỗi fetch; guard PoC chốt và giữ nguyên mã lỗi HTTP đầu, không cho request sau chạy tiếp sau lỗi. Không thay package/vendor hoặc tắt bảo vệ để PoC đi tiếp.
 
 **Chưa đăng nhập/gọi Zalo thật trong đợt PoC này; mọi phần trên là xác minh source và kiểm thử giả.** Những nhận định lịch sử “chưa PoC” của tài liệu này là kết quả khảo sát của agent; người dùng báo C đã chạy thật, nhưng không dùng lời báo đó làm bằng chứng cho join/friend/mention mới. Không ghi UID/số/link/session thật vào tài liệu.
+
+## PoC sửa list-members và bổ sung unfriend — 27/11/2026
+
+Nguồn đã đọc lại: artifact **zca-js@2.4.0** cài trong `apps/server/node_modules/zca-js/`, cả types và JavaScript. Không đọc reference-repos, không gọi Zalo thật hoặc suy “API tồn tại” thành PoC HOẠT ĐỘNG.
+
+| API / dữ liệu | Nguồn trong dist | Kết luận tĩnh |
+|---|---|---|
+| `getAllGroups()` | apis/getAllGroups.d.ts, .js | Chỉ có gridVerMap ID/version; muốn tên/số thành viên cần getGroupInfo, không có dữ liệu tên từ API đầu. |
+| `getGroupInfo(groupId|string[])` | apis/getGroupInfo.d.ts:1–16, .js:12–32; models/Group.d.ts:95–118 | gridInfoMap có GroupInfo; types khai báo memberIds:string[], currentMems:GroupCurrentMem[], response bổ sung memVerList:string[]. memberIds chỉ UID. currentMems có id/dName/zaloName theo GroupCurrentMem. JS trả utils.resolve(response) nguyên trạng, không bảo đảm mọi field types luôn xuất hiện ở dịch vụ. Không lấy member count làm bằng chứng currentMems tồn tại/đầy đủ. |
+| `getGroupLinkInfo({link,memberPage?})` | apis/getGroupLinkInfo.d.ts, .js | Có currentMems với id/dName/zaloName, không khai báo memberIds hoặc memVerList. Không phân trang trong PoC. |
+| **`getGroupMembersInfo(memberId:string|string[])`** | apis/getGroupMembersInfo.d.ts:1–17, .js:12–28; apis.d.ts re-export method | **TÌM THẤY API hồ sơ riêng**. Trả profiles map, mỗi profile có id/displayName/zaloName, không cần Gemini để suy tên. Một batch các UID đã biết. JS tạo friend_pversion_map; UID đã kết thúc `_0` giữ nguyên, UID khác thêm `_0`. Không có lý do gọi API lần nữa khi profile không đủ. |
+| **`removeFriend(friendId:string):Promise<"">`** | apis/removeFriend.d.ts:1–2, .js:3–30; apis.d.ts:119,294 | **TÌM THẤY API xóa bạn**. Một POST /api/friend/remove, payload fid/imei doSDK dựng. PoC chỉ gọi một lần với UID stdin đã xác nhận; không log payload/IMEI, không dùng removeFriendAlias thay thế, không tự undo/retry. |
+
+Lỗi code đã xác định: getTrialGroup cũ đòi Array.isArray(currentMems) trước cả khi đọc memberIds; list-members chọn memberIds chỉ vì array tồn tại, nên mảng rỗng chặn fallback currentMems. Ngoài ra vòng cũ bỏ hẳn thành viên nếu profile thiếu id/name thay vì hiện UID đã biết. Đã tái hiện các trường hợp này bằng fetch/API giả và sửa. Người dùng báo nhóm3 thành viên nhưng chưa cung cấp summary field thực; không khẳng định server thiếu field cụ thể nào cho nhóm đó.
+
+Bản sửa log whitelist `group_member_fields`: Present/Type/Count của memberIds/currentMems/memVerList; có/không và giá trị hợp lệ totalMember, có/không/known của hasMoreMember. `member_uid_sources` chỉ count UID đã nhận diện và count token chưa nhận diện. Không dump object, dynamic keys, UID/link/name thô hoặc exception. Member rows có số thứ tự, tên đã làm sạch (nếu có) và UID mask; profile thiếu thì vẫn giữ dòng UID, không tự bịa tên.
+
+Chỉ nhận dạng UID chữ số hoặc token chính xác UID_0 theo input protocol đã thấy ở getGroupMembersInfo. **Chưa xác minh encoding tổng quát của memVerList**, không tự cắt mọi `_version`. Nếu chỉ có format chưa biết, báo count token không nhận diện/incomplete_members; cần quan sát đã che để quyết tiếp. Không tìm thấy API phân trang nào được dùng trong phạm vi này; PoC không tự thử thêm API để bù.
+
+Trần mới do người dùng cho phép: list-groups/list-members tối đa3 thao tác nghiệp vụ (thường getAllGroups + batch getGroupInfo + một getGroupMembersInfo cho nhóm được chọn). Manual ID/link tách riêng cần tối đa2. Các lệnh cũ khác vẫn2; unfriend đúng1. Login SDK là setup như đã giải thích ở runbook, không phải chỉ1/2/3 gói HTTP tổng cộng. Chưa có PoC live thành công mới cho việc liệt kê/xóa bạn; không dùng kết quả unit test để mở cổng4b.
+
+## Nhãn hiển thị tag-all và tag người — đối chiếu 27/11/2026
+
+Đọc lại artifact zca-js2.4.0 đã cài tại apps/server/node_modules/zca-js. Nguồn: dist/apis/sendMessage.d.ts:56–91 khai Mention{pos,uid,len} và MessageContent.msg/mentions; dist/apis/sendMessage.js:121–142 handleMentions giữ nguyên pos/uid/len, thêm type1 cho uid=-1 (type0 cho UIDkhác), trả msgFinal:msg nguyên vẹn. handleMessage:164–202 gán message:msg và mentionInfo:JSON.stringify(mentionsFinal). **SDK không thay chữ giữ chỗ bằng tên hoặc @All**, không phải chỉ cần ký tự@ để thành mention.
+
+Tìm trong types/JS/Markdown của package không thấy quy định literal@All/@all là chữ chuẩn bắt buộc. **CHƯA XÁC MINH chuẩn hiển thị bắt buộc của Zalo cho tag-all.** @All được chọn theo yêu cầu người dùng như giả thiết hiển thị cần thử lại, không tuyên bố SDK bắt buộc hay Zalo tự thay mọi label.
+
+Tách source và quan sát: SDK gửi chuỗi msg do caller đặt cùng metadataUID. Người dùng quan sát Zalo hiển thị tên thật cho tagmột/nhiều người dù msg giữ@ThanhVien1/2; đây là hành vi giải quyết/hiển thị mention phíaZalo được xác nhận trên nhóm thử, không phải SDK tự thay. Với uid=-1, người dùng thấy@TatCa giữ nguyên nhưng tô xanh và notification đến. Source chỉ chứng minh kiểu metadata, không mô tả renderer của server/client; không suy toàn bộ client/locale đều xử lý giống nhau.
+
+Bot không owner/admin của nhóm thử vẫn tag-all thành công theo quan sát người dùng. Điều này không chứng minh chính sách quyền tổngquát; permissionRequirementVerified vẫnfalse, cần thử nhóm thực tế được phép. Nhãn mới@All,pos/len đúngchuỗi vàpreview đã sửa; chưa có live retest@All. Payload tagngười giữ nguyên; chỉ annotatedText của preview thêm tên đã làm sạch trongngoặc, phần chú giải không đưa vào msg hay thay offsets.
+
+
+## Chẩn đoán friend-request trước login_restored — 27/11/2026
+
+Đọc lại **artifact zca-js@2.4.0 đang cài**, không dựa vào tên API suy đoán:
+
+| Contract / đường chạy | Nguồn trong apps/server/node_modules/zca-js | Kết luận |
+|---|---|---|
+| sendFriendRequest(msg: string, userId: string): Promise<""> | dist/apis/sendFriendRequest.d.ts:1–2; dist/apis/sendFriendRequest.js:3–40; dist/apis.js:311 | API có thật. Hàm trả về nhận message trước, UID sau; code PoC truyền đúng. Factory đọc zpwServiceMap.friend[0] lúc khởi tạo API; bản thân hàm gửi chỉ POST sau xác nhận. Không đổi thứ tự tham số hay đoán API khác. |
+| findUser(phoneNumber: string, avatarSize?) | dist/apis/findUser.d.ts:3; dist/apis/findUser.js:14 | Có thật, cả friend-lookup và friend-request gọi cùng hàm này sau khi nhập số. |
+| Zalo.login(credentials): Promise<API> | dist/zalo.d.ts:33; dist/zalo.js:47–101 | Login tạo context, parse cookie, dò phiên bản, lấy login/server info rồi khởi tạo API trước khi trả về. Chưa trả về thì app chưa emit login_restored và chưa executeStep. |
+| Khởi tạo API / listener | dist/apis.js:174–311; dist/apis/listen.js:19–50 | SDK tạo listener và nhiều factory ngay trong login, kể cả factory kết bạn. Dữ liệu settings/service map thiếu có thể gây TypeError ở đây; đây là khả năng từ source, CHƯA phải kết luận cho lần lỗi người dùng. |
+| HTTP / version detection | dist/utils.js:request; dist/apiVersion.js:loadZaloWebPage/loadScript/fetchApiVersion | SDK dùng options.polyfill; fetchApiVersion có catch nuốt exception. Guard PoC chốt lỗi đầu để request sau không chạy tiếp. TypeError của native fetch được bọc thành PocError sdk_error, giải thích vì sao tên lớp TypeError có thể đi với code sdk_error trong login. Không mặc định mọi TypeError là mạng. |
+
+**Kết luận có bằng chứng:** friend-request không có API nghiệp vụ riêng nào được gọi trước login_restored. Method thiếu được requireApi phát hiện thành api_not_found sau login, không phải TypeError trước login. friend-lookup dùng cùng login/options/session loader; lần khác chạy thành công không chứng minh nguyên nhân lần thất bại, vì mỗi lần login vẫn có HTTP và dữ liệu server mới.
+
+**Chưa xác định nguyên nhân gốc của lần live đã xảy ra:** log cũ chỉ giữ code/lớp, mất stage và frame gốc. Không có bằng chứng để chọn giữa fetch/transport, dữ liệu khởi tạo SDK hoặc lỗi khác. Đã tái hiện bằng mock đường fetch TypeError → guard sdk_error → lỗi trước phone prompt; đây là tái hiện cơ chế, không xác nhận ENOTFOUND hay một field thiếu trong phiên thật. Không sửa SDK, ép phiên bản, thay cookie hay tự retry để che lỗi.
+
+Sửa lỗi chẩn đoán: giữ stage và frame gốc ngay ở catch đầu tiên, xuyên qua guard/gate/login; phân biệt create_client, login, login_http, lookup, send_friend_request. Stack chỉ xuất tên hàm được đối chiếu với source local, file tương đối đã xác nhận tồn tại trong dự án/SDK hoặc khung native fetch đã cho phép, cùng dòng; không xuất cột, đường dẫn tuyệt đối, URL, message, raw stack hoặc cause thô. Frame ngoài phạm vi được bỏ qua; không có frame an toàn thì stackAvailable=false. transportCode chỉ nhận enum hữu hạn từ cause.code (DNS/socket/TLS/timeout), không ghi hostname. Không có nguyên nhân transport được xác nhận thì không tự gán lỗi mạng.
+
+
+## Chat join riêng cho chủ — xác minh source 27/11/2026
+
+Đọc lại artifact cài zca-js2.4.0: dist/apis/getGroupLinkInfo.d.ts và .js (payload {link,memberPage?}, output groupId/name/totalMember/setting), joinGroupLink.d.ts/.js (hàm link:string, Promise chuỗi rỗng; source ghi chú code240 cần duyệt và178 đã là thành viên), getGroupInfo.d.ts/.js (string ID, gridInfoMap với memberIds/currentMems/memVerList), getOwnId.d.ts/.js (getter UID local, không HTTP). Dùng đúng các symbol này trên API đã login của ZcaGateway, không khởi tạo thêm session/listener, không import code IO/consent PoC vào sản phẩm.
+
+Flow chat: 1 read getGroupLinkInfo trước preview, xác nhận mới tối đa1 joinGroupLink; sau SDK success hoặc178 tối đa1 getGroupInfo để tìm ownId. Chỉ bằng chứng dương (memberIds chứa ownId, currentMems.id hoặc token ownId_0 đã biết) mới trả joined; không lấy absence trong danh sách có thể chưa đầy đủ làm bằng chứng chưa là thành viên. Không phân trang/poll/retry. SDK240 chỉ trả approval_required với lời báo chưa xác minh request được tạo, không hứa đã gửi duyệt. Rỗng/thiếu dữ liệu hoặc timeout: unknown, không tự thực hiện lại.
+
+Nhận diện restriction bằng SDK numeric code/status và dấu hiệu message chỉ trong bộ nhớ; không xuất message/error/cause thô. Promise SDK được observe cả sau deadline để restriction về muộn vẫn mở breaker SQLite qua callback main; action timeout không được resubmit. Đây là kiểm source/mock, chưa phải xác nhận join live qua chat. Friend events và auto accept được người dùng loại khỏi phạm vi.
+
+
+## Luồng chat v2 — auto join/friend và gửi/lịch nhóm — 27/11/2026
+
+Không thêm symbol ZCA suy đoán. Dùng các API pin2.4.0 đã đọc: findUser(phoneNumber,avatarSize?) tại dist/apis/findUser.d.ts/.js; sendFriendRequest(msg,userId) tại sendFriendRequest.d.ts/.js (empty response,225 already friends,215 restriction,222 có thể chuyển thànhacceptance); getGroupInfo/getGroupMembersInfo/getOwnId tại các cặp files cùng tên; sendMessage({msg,mentions},groupId,ThreadType.Group) và Mention{uid,pos,len} tại sendMessage.d.ts/.js. @All uid=-1, pos/len theo JS UTF16 string, nhãn cá nhân @ThanhVienN được Zalo đổi hiển thị theo quan sát trước.
+
+Member loader trong sản phẩm: union UID qua memberIds/currentMems/memVerList chỉ token UID hoặc UID_0 đã xác minh, tối đa50, một batchprofile nếu thiếu tên. Map profile.id trái với key UID được bỏ qua. Không phân trang; complete=false nếu chưa đủ, resolver không tự coi match đơn lẻ làunique khi thiếu roster. User chọn alias được kiểm UID còn trong snapshot thật; lịch và SDK send kiểm membership lại, không thay người bằng @All.
+
+Mỗi API đi qua queue/pacing hiện có, không listener thứ hai, không retry side effect. Lời mời đi trảrequested chỉ có nghĩa API chấp nhận, không chứng minh hai nick đãlàbạn. Gửi nhóm nhận msgId positive string/number chỉ là server ID, không proof delivery/read. Request vềmuộn vớirestriction mở breaker nhưtrước. Không triểnkhai listener nhận lời mời/autoaccept.
+
+Raw phone/link chỉ xử lý local. AI hints là một generate terminal khi cần gợi ý, không có lượt tiếp diễn function response/thought signature. Chỉ gửi tên đã lọc và candidateID tạm; phone/URL/UID và body gửi nhóm không vào request hints. Backend kiểm returned IDs thuộc roster, không execute UID doAI bịa.

@@ -1,6 +1,7 @@
 const reasons = {
   MISSING_GEMINI_API_KEY: 'Thiếu GEMINI_API_KEY trong .env hoặc môi trường chạy.',
   MISSING_GEMINI_MODEL: 'Thiếu GEMINI_MODEL trong .env hoặc môi trường chạy.',
+  MISSING_ADMIN_PASSWORD_HASH: 'Thiếu ADMIN_PASSWORD_HASH trong .env. Tạo hash bằng lệnh pnpm admin hash-password trước khi khởi động dashboard.',
   INVALID_DATA_DIR: 'DATA_DIR không hợp lệ. Dùng thư mục dữ liệu riêng, không để trống hoặc trỏ vào root repo/ổ đĩa.',
   INVALID_CONFIG: 'Cấu hình không hợp lệ. Kiểm tra kiểu dữ liệu, hạn mức và khoảng SEND_DELAY_MIN_MS/SEND_DELAY_MAX_MS trong .env.',
   DATA_DIR_ACCESS_FAILED: 'Không truy cập hoặc tạo được DATA_DIR. Kiểm tra quyền của tài khoản chạy bot.',

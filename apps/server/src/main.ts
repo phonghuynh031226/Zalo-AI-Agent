@@ -52,11 +52,12 @@ export async function main(): Promise<void> {
     });
     store = startupStep('SQLITE_INIT_FAILED', () => new Store(filename));
     startupStep('SQLITE_INIT_FAILED', () => store!.prune(config.historyMessages, Date.now()));
-    gateway = startupStep('ZALO_INIT_FAILED', () => new ZcaGateway(config, { log, onConnected: () => { connected = true; if (ready && !shutdownTask) void afterConnected().catch(() => { log('connected_recovery_failed', { code: 'SQLITE_INIT_FAILED' }); process.exitCode = 1; void shutdown().catch(() => log('shutdown_failed', { code: 'SHUTDOWN_FAILED' })); }); }, onQr: (path) => console.log(`Mở ảnh QR local và quét bằng Zalo của bot: ${path}`) }));
+    gateway = startupStep('ZALO_INIT_FAILED', () => new ZcaGateway(config, { log, onGroupRestriction:()=>store!.groupJoins.openBreaker(config.accountKey), onActionRestriction:()=>store!.zaloActions.pause(config.accountKey), onConnected: () => { connected = true; if (ready && !shutdownTask) void afterConnected().catch(() => { log('connected_recovery_failed', { code: 'SQLITE_INIT_FAILED' }); process.exitCode = 1; void shutdown().catch(() => log('shutdown_failed', { code: 'SHUTDOWN_FAILED' })); }); }, onQr: (path) => console.log(`Mở ảnh QR local và quét bằng Zalo của bot: ${path}`) }));
     const provider = new GeminiProvider({ apiKey: config.apiKey, model: config.model, timeoutMs: config.geminiTimeoutMs, maxOutputTokens: config.maxOutputTokens, thinkingLevel: config.thinkingLevel });
     orchestrator = new Orchestrator({ store, gateway, provider, config, log });
-    scheduler = new Scheduler({ store, gateway, config, log, isOnline: () => gateway?.status === 'online' });
-    app = buildApp(() => gateway?.status ?? 'offline');
+    scheduler = new Scheduler({ store, gateway, config, log, groupTick:signal=>orchestrator!.tickGroups(signal), isOnline: () => gateway?.status === 'online' });
+    if (!config.adminPasswordHash) throw new StartupError('MISSING_ADMIN_PASSWORD_HASH');
+    app = buildApp(() => gateway?.status ?? 'offline', { gateway, store, accountKey: config.accountKey, dataDir: config.dataDir, adminPasswordHash: config.adminPasswordHash });
     await startupStepAsync('HTTP_LISTEN_FAILED', () => app!.listen({ host: config.host, port: config.port }));
     log('server_started');
     startupStep('SQLITE_INIT_FAILED', () => scheduler!.start());

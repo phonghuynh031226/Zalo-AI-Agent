@@ -4,7 +4,7 @@ import {atVietnamTime,currentTimeContext,vietnamDay} from '../src/scheduler/time
 const env={GEMINI_API_KEY:'fake',GEMINI_MODEL:'fake'};
 describe('4a configuration and Vietnam clock',()=>{
  it('validates clocks, catchup order, lease timeout and explicit disabled flag',()=>{
-  expect(loadConfig(env)).toMatchObject({schedulerPollMs:15000,reminderGraceMs:900000,reminderMaxPending:100,notesReportTime:'07:00',notesCatchupUntil:'12:00',startupNoticeEnabled:true,startupNoticeCooldownMs:1800000});
+  expect(loadConfig(env)).toMatchObject({schedulerPollMs:15000,reminderGraceMs:900000,reminderMaxPending:100,notesReportTime:'06:00',notesCatchupUntil:'12:00',startupNoticeEnabled:true,startupNoticeCooldownMs:1800000});
   expect(loadConfig({...env,STARTUP_NOTICE_ENABLED:'false'}).startupNoticeEnabled).toBe(false);
   expect(()=>loadConfig({...env,NOTES_REPORT_TIME:'24:00'})).toThrow();
   expect(()=>loadConfig({...env,NOTES_CATCHUP_UNTIL:'06:59'})).toThrow();

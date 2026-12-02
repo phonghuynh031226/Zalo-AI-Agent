@@ -16,7 +16,9 @@
     "dev": "pnpm --filter @zalo/server dev",
     "start": "pnpm --filter @zalo/server start",
     "admin": "pnpm --filter @zalo/server admin",
-    "poc": "pnpm --filter @zalo/server poc"
+    "poc": "pnpm --filter @zalo/server poc",
+    "web:dev": "pnpm --filter @zalo/web dev",
+    "web:build": "pnpm --filter @zalo/web build"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

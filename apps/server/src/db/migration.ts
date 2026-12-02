@@ -7,12 +7,10 @@ CREATE TABLE customers (
 CREATE TABLE allowed_zalo_users (
  id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id),
  bot_account_key TEXT NOT NULL, zalo_uid TEXT NOT NULL,
- role TEXT NOT NULL CHECK(role IN ('owner','employee')),
+ role TEXT NOT NULL CHECK(role IN ('owner','store_manager','employee')),
  status TEXT NOT NULL CHECK(status IN ('active','blocked')), created_at INTEGER NOT NULL,
  UNIQUE(bot_account_key,zalo_uid), UNIQUE(customer_id,id)
 );
-CREATE UNIQUE INDEX one_active_owner ON allowed_zalo_users(bot_account_key,customer_id)
- WHERE status='active' AND role='owner';
 CREATE TABLE conversation_messages (
  id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id),
  allowed_user_id TEXT NOT NULL, bot_account_key TEXT NOT NULL, thread_id TEXT NOT NULL,
@@ -50,7 +48,8 @@ PRAGMA user_version=1;
 `;
 
 export const MIGRATION_V2 = `
-DROP INDEX one_active_owner;
+DROP INDEX IF EXISTS one_active_owner;
+DROP INDEX IF EXISTS one_active_owner_customer;
 CREATE UNIQUE INDEX one_active_owner_customer ON allowed_zalo_users(customer_id)
  WHERE status='active' AND role='owner';
 PRAGMA user_version=2;
@@ -81,4 +80,78 @@ CREATE TABLE startup_cooldowns (
  reserved_at INTEGER NOT NULL
 );
 PRAGMA user_version=3;
+`;
+export const MIGRATION_V4 = `
+CREATE TABLE group_join_actions (
+ id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+ allowed_user_id TEXT NOT NULL, bot_account_key TEXT NOT NULL, group_id TEXT NOT NULL,
+ link TEXT, name TEXT NOT NULL, approval_required INTEGER NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('pending','sending','joined','approval_required','unknown','rejected','restricted','cancelled','expired')),
+ expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+ FOREIGN KEY(customer_id,allowed_user_id) REFERENCES allowed_zalo_users(customer_id,id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX group_join_one_pending ON group_join_actions(allowed_user_id,bot_account_key) WHERE status='pending';
+CREATE TABLE group_join_audit (
+ id TEXT PRIMARY KEY, action_id TEXT NOT NULL, customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+ bot_account_key TEXT NOT NULL, target_masked TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX group_join_audit_day ON group_join_audit(status,created_at);
+CREATE TABLE group_join_breakers (bot_account_key TEXT PRIMARY KEY, opened_at INTEGER NOT NULL);
+PRAGMA user_version=4;
+`;
+export const MIGRATION_V5=`
+CREATE TABLE group_bindings (
+ id TEXT PRIMARY KEY,customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+ bot_account_key TEXT NOT NULL,group_id TEXT NOT NULL,name TEXT NOT NULL,number INTEGER NOT NULL,
+ UNIQUE(group_id),UNIQUE(customer_id,number)
+);
+CREATE TABLE bot_contacts (
+ customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,bot_account_key TEXT NOT NULL,
+ uid TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,updated_at INTEGER NOT NULL,
+ PRIMARY KEY(customer_id,bot_account_key,uid)
+);
+CREATE TABLE zalo_actions (
+ id TEXT PRIMARY KEY,customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+ allowed_user_id TEXT NOT NULL,bot_account_key TEXT NOT NULL,source_message_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('friend','group')),payload TEXT,
+ status TEXT NOT NULL CHECK(status IN ('scheduled','sending','sent','unknown','failed','cancelled','missed')),
+ run_at INTEGER NOT NULL,attempted_at INTEGER,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ UNIQUE(allowed_user_id,source_message_id,kind),
+ FOREIGN KEY(customer_id,allowed_user_id) REFERENCES allowed_zalo_users(customer_id,id) ON DELETE CASCADE
+);
+CREATE INDEX zalo_actions_due ON zalo_actions(status,run_at);
+CREATE TABLE zalo_action_audit (
+ id TEXT PRIMARY KEY,action_id TEXT NOT NULL,customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL
+);
+CREATE TABLE zalo_action_breakers(bot_account_key TEXT PRIMARY KEY,opened_at INTEGER NOT NULL);
+CREATE TABLE zalo_clarifications(
+ allowed_user_id TEXT PRIMARY KEY,customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+ bot_account_key TEXT NOT NULL,payload TEXT NOT NULL,expires_at INTEGER NOT NULL
+);
+CREATE TABLE member_aliases(
+ customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,bot_account_key TEXT NOT NULL,
+ group_id TEXT NOT NULL,alias TEXT NOT NULL,uid TEXT NOT NULL,
+ PRIMARY KEY(customer_id,bot_account_key,group_id,alias)
+);
+PRAGMA user_version=5;
+`;
+export const MIGRATION_V6=`
+PRAGMA foreign_keys=OFF;
+DROP INDEX IF EXISTS one_active_owner;
+DROP INDEX IF EXISTS one_active_owner_customer;
+CREATE TABLE allowed_zalo_users_v6 (
+ id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id),
+ bot_account_key TEXT NOT NULL, zalo_uid TEXT NOT NULL,
+ role TEXT NOT NULL CHECK(role IN ('owner','store_manager','employee')),
+ status TEXT NOT NULL CHECK(status IN ('active','blocked')), created_at INTEGER NOT NULL,
+ UNIQUE(bot_account_key,zalo_uid), UNIQUE(customer_id,id)
+);
+INSERT INTO allowed_zalo_users_v6 SELECT id,customer_id,bot_account_key,zalo_uid,role,status,created_at FROM allowed_zalo_users;
+DROP TABLE allowed_zalo_users;
+ALTER TABLE allowed_zalo_users_v6 RENAME TO allowed_zalo_users;
+CREATE UNIQUE INDEX one_active_owner_customer ON allowed_zalo_users(customer_id)
+ WHERE status='active' AND role='owner';
+PRAGMA foreign_keys=ON;
+PRAGMA user_version=6;
 `;

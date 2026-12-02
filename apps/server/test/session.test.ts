@@ -25,12 +25,17 @@ describe('session local và khóa tiến trình', () => {
     const second = acquireProcessLock(dir);
     second();
   });
-  it('stale lock fail closed, không tự xóa và race với server mới', () => {
+  it('reclaim stale lock only when PID is dead, giữ khóa khi PID đang chạy', () => {
     const dir = directory();
     const file = join(dir, 'server.lock');
     const lock = JSON.stringify({ pid: 99999999, nonce: 'stale-test' });
     writeFileSync(file, lock);
+    const release=acquireProcessLock(dir);
+    expect(JSON.parse(readFileSync(file,'utf8')).pid).toBe(process.pid);
+    release();
+    const active=acquireProcessLock(dir);
+    writeFileSync(file,JSON.stringify({pid:process.pid,nonce:'other-process'}));
     expect(() => acquireProcessLock(dir)).toThrow();
-    expect(readFileSync(file, 'utf8')).toBe(lock);
+    active();
   });
 });

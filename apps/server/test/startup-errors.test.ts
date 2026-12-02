@@ -27,7 +27,7 @@ const rawSecret = 'private-key-100001-C:/Users/PrivatePerson/secret-dir';
 beforeEach(async () => {
   vi.resetAllMocks();
   const actual = await vi.importActual<typeof import('../src/config.js')>('../src/config.js');
-  mocks.load.mockReturnValue(actual.loadConfig({ GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'test-model', DATA_DIR: '.superpowers/startup-unit' }));
+  mocks.load.mockReturnValue(actual.loadConfig({ GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'test-model', ADMIN_PASSWORD_HASH: 'scrypt$0123456789abcdef0123456789abcdef$58733405cec7f5077f2873ce57b11b3db55b6494298e25268333ccdc9b4fa17eacbb2230c2a9a90022266a3c2168343e190ee17d75de9d4a7c574f455e50d7aa', DATA_DIR: '.superpowers/startup-unit' }));
   mocks.lock.mockReturnValue(mocks.release);
   mocks.gateway.status = 'online';
   mocks.connectedHook = undefined;

@@ -7,11 +7,16 @@ import { resolveDataDirectory } from './config.js';
 import type { Store } from './db/store.js';
 import { secureDirectory, secureFile } from './zalo/session.js';
 import { discoverUid, UidDiscoveryError } from './zalo/discover-uid.js';
+import { hashPassword } from './auth.js';
 
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const ADMIN_HELP = `Quản trị local (không cần API key Gemini):
+  pnpm admin hash-password
   pnpm admin discover-uid
+  pnpm admin reset-group-join-breaker --confirm MO_LAI_VAO_NHOM
+  pnpm admin reset-zalo-action-breaker --confirm MO_LAI_THAO_TAC
   pnpm admin add-owner --customer <mã-khách> --name "Tên nhà hàng" --uid-stdin
+  pnpm admin add-store-manager --customer <mã-khách> --uid-stdin
   pnpm admin block-user --uid-stdin
   pnpm admin block-customer --customer <mã-khách>
   pnpm admin delete-note --customer <mã-khách> --note <mã-ghi-chú>
@@ -30,7 +35,14 @@ export function runAdmin(args: string[], store: Store, accountKey: string): stri
   const customer = () => identifier.parse(values.customer);
   const uid = () => identifier.parse(values['uid-stdin'] ? readFileSync(0, 'utf8').trim() : values.uid);
   switch (command) {
+    case 'reset-zalo-action-breaker':
+      if(values.confirm!=='MO_LAI_THAO_TAC')throw new Error('Cần --confirm MO_LAI_THAO_TAC sau khi kiểm tra hạn chế Zalo thủ công');
+      store.zaloActions.reset(accountKey);store.groupJoins.resetBreaker(accountKey);return 'Đã mở lại thao tác Zalo chủ động, không tự chạy lại yêu cầu cũ.';
+    case 'reset-group-join-breaker':
+      if(values.confirm!=='MO_LAI_VAO_NHOM')throw new Error('Cần --confirm MO_LAI_VAO_NHOM sau khi kiểm tra hạn chế Zalo thủ công');
+      store.groupJoins.resetBreaker(accountKey);return 'Đã mở lại thao tác vào nhóm. Không tự chạy lại yêu cầu cũ.';
     case 'add-owner': store.addOwner(customer(), z.string().trim().min(1).max(200).parse(values.name), uid(), identifier.parse(accountKey)); return 'Đã cấp quyền chủ nhà hàng. UID không được in ra.';
+    case 'add-store-manager': store.addStoreManager(customer(), uid(), identifier.parse(accountKey)); return 'Đã cấp quyền chủ cửa hàng. UID không được in ra.';
     case 'block-user': store.blockUser(accountKey, uid()); return 'Đã khóa UID được chỉ định.';
     case 'block-customer': store.blockCustomer(customer()); return 'Đã thu hồi quyền của khách hàng.';
     case 'delete-note': return store.deleteNote(customer(), z.uuid().parse(values.note)) ? 'Đã xóa ghi chú.' : 'Không tìm thấy ghi chú thuộc khách hàng này.';
@@ -45,6 +57,12 @@ export function runAdmin(args: string[], store: Store, accountKey: string): stri
 }
 export async function adminMain(args = process.argv.slice(2)): Promise<void> {
   if (!args.length || args.includes('--help')) { console.log(ADMIN_HELP); return; }
+  if (args[0] === 'hash-password') {
+    const pw = readFileSync(0, 'utf8').trim();
+    if (!pw) throw new Error('Nhập mật khẩu qua stdin (ví dụ: echo <mat-khau> | pnpm admin hash-password)');
+    console.log(`ADMIN_PASSWORD_HASH=${hashPassword(pw)}`);
+    return;
+  }
   const directory = resolveDataDirectory(process.env.DATA_DIR);
   if (args[0] === 'discover-uid') {
     if (args.length !== 1) throw new UidDiscoveryError('invalid_args');

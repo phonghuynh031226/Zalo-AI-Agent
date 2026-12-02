@@ -44,11 +44,11 @@ describe('PoC explicit operations and privacy', () => {
       controller.abort();await waiting;expect(call).toHaveBeenCalledTimes(1);
     }finally{vi.useRealTimers();}
   });
-  it('list-members uses only two reads and outputs display names with masked IDs',async()=>{
+  it('list-members uses three bounded reads with empty-list manual fallback and outputs display names with masked IDs',async()=>{
     const getGroupInfo=vi.fn().mockResolvedValue({gridInfoMap:{'3333333333333':{memberIds:['1111111111111'],currentMems:[],totalMember:1,hasMoreMember:0}}});
     const getGroupMembersInfo=vi.fn().mockResolvedValue({profiles:{'1111111111111':{id:'1111111111111',displayName:'An',zaloName:'An'}}});
-    const io=ioWith('3333333333333');
-    await executeStep('list-members',{getGroupInfo,getGroupMembersInfo} as unknown as API,io,gate(),signal());
+    const io=ioWith('0','3333333333333');
+    await executeStep('list-members',{getAllGroups:vi.fn().mockResolvedValue({gridVerMap:{}}),getGroupInfo,getGroupMembersInfo} as unknown as API,io,new OperationGate(signal(),async()=>undefined,3),signal());
     expect(getGroupInfo).toHaveBeenCalledTimes(1);expect(getGroupMembersInfo).toHaveBeenCalledWith(['1111111111111']);
     expect(io.output).toContainEqual(expect.objectContaining({event:'member',hasDisplayName:true}));
     expect(JSON.stringify(io.output)).not.toContain('1111111111111');
@@ -72,21 +72,21 @@ describe('PoC explicit operations and privacy', () => {
     await expect(executeStep('friend-request',{findUser,sendFriendRequest} as unknown as API,io,gate(),signal())).rejects.toBeInstanceOf(PocError);
     expect(sendFriendRequest).not.toHaveBeenCalled();expect(JSON.stringify(io.output)).not.toContain('PRIVATE');
   });
-  it('send-result sends only the two stdin targets with correct thread type',async()=>{
-    const sendMessage=vi.fn().mockResolvedValue({message:{msgId:'1234567890123'},attachment:[]});const io=ioWith('both','1111111111111','2222222222222','GUI','co');
+  it('send-result sends only the single stdin target with correct thread type',async()=>{
+    const sendMessage=vi.fn().mockResolvedValue({message:{msgId:'1234567890123'},attachment:[]});const io=ioWith('private','1111111111111','GUI','co');
     await executeStep('send-result',{sendMessage} as unknown as API,io,gate(),signal());
-    expect(sendMessage.mock.calls.map(c=>c.slice(1))).toEqual([['1111111111111',0],['2222222222222',1]]);
+    expect(sendMessage.mock.calls.map(c=>c.slice(1))).toEqual([['1111111111111',0]]);
     expect(JSON.stringify(io.output)).not.toMatch(/1111111111111|2222222222222|1234567890123/);
   });
   it('unknown first send stops second send, no replay',async()=>{
     const sendMessage=vi.fn().mockResolvedValue({message:null,attachment:[]});
-    await expect(executeStep('send-result',{sendMessage} as unknown as API,ioWith('both','1111111111111','2222222222222','GUI'),gate(),signal())).rejects.toMatchObject({code:'missing_receipt'});
+    await expect(executeStep('send-result',{sendMessage} as unknown as API,ioWith('private','1111111111111','GUI'),gate(),signal())).rejects.toMatchObject({code:'missing_receipt'});
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
   it('mention-many sends real mention offsets for exactly two selected members',async()=>{
     const getGroupInfo=vi.fn().mockResolvedValue({gridInfoMap:{'3333333333333':{currentMems:[{id:'1111111111111',dName:'An'},{id:'2222222222222',dName:'Bình'}],totalMember:2,hasMoreMember:0,adminIds:[],setting:{}}}});
     const sendMessage=vi.fn().mockResolvedValue({message:{msgId:1},attachment:[]});
-    await executeStep('mention-many',{getGroupInfo,sendMessage} as unknown as API,ioWith('3333333333333','1','2','GUI','co'),gate(),signal());
+    await executeStep('mention-many',{getAllGroups:vi.fn().mockResolvedValue({gridVerMap:{'3333333333333':'1'}}),getGroupInfo,sendMessage} as unknown as API,ioWith('1','1','2','GUI','co'),new OperationGate(signal(),async()=>undefined,{reads:4,sends:1}),signal());
     const payload=sendMessage.mock.calls[0]?.[0] as {msg:string;mentions:{pos:number;len:number;uid:string}[]};
     expect(payload.mentions.map(m=>payload.msg.slice(m.pos,m.pos+m.len))).toEqual(['@ThanhVien1','@ThanhVien2']);
     expect(payload.mentions.map(m=>m.uid)).toEqual(['1111111111111','2222222222222']);

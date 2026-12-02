@@ -100,7 +100,11 @@ export class FileSessionStore implements SessionStorage {
   async clearQr(): Promise<void> { if (existsSync(this.qrPath)) { rejectSymlink(this.qrPath); unlinkSync(this.qrPath); } }
 }
 
-/** Fail closed on every existing lock; automatic stale reclamation races across processes. */
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return !(error && typeof error === 'object' && 'code' in error && error.code === 'ESRCH'); }
+}
+/** Reclaim only a verified stale lock; an active or malformed lock fails closed. */
 export function acquireProcessLock(directory: string): () => void {
   const filename = join(directory, 'server.lock');
   const nonce = randomUUID();
@@ -112,7 +116,17 @@ export function acquireProcessLock(directory: string): () => void {
   try { create(); }
   catch (error) {
     if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw new StartupError('SERVER_LOCK_FAILED');
-    throw new StartupError('SERVER_LOCK_EXISTS');
+    let before: Buffer, current: { pid?: unknown; nonce?: unknown };
+    try { before = readFileSync(filename); current = JSON.parse(before.toString()) as typeof current; }
+    catch { throw new StartupError('SERVER_LOCK_EXISTS'); }
+    if (!Number.isInteger(current.pid) || Number(current.pid) <= 0 || typeof current.nonce !== 'string' || processAlive(Number(current.pid))) throw new StartupError('SERVER_LOCK_EXISTS');
+    try {
+      if (!readFileSync(filename).equals(before)) throw new StartupError('SERVER_LOCK_EXISTS');
+      unlinkSync(filename); create();
+    } catch (reclaimError) {
+      if (reclaimError instanceof StartupError) throw reclaimError;
+      throw new StartupError('SERVER_LOCK_FAILED');
+    }
   }
   return () => {
     if (!existsSync(filename)) return;

@@ -338,3 +338,223 @@ Code/test4a hoàn tất; **chưa nghiệm thu Zalo/Gemini thật cho4a**, chưa 
 Backend kiểm ngôn ngữ bảo thủ: hỗ trợ nguyên phút/giờ, ngày rõ + giờ rõ, ISOoffset và mẫu prefix/suffix đã kiểm. Compound/fraction/many clocks/connector boundary không rõ phải nói lại; không hứa hiểu mọi cách nói. History chỉtext khôngtimestamp, clarification phải nhắc lại ngày/độ lệch hiện tại nếu câu cũ có mốc tương đối, tránh dời giờ khi hội thoại lâu/qua ngày. Model phải giữ timestamp theo clock nhận được và nội dung đầy đủ, nếu không khớp thì hỏi lại; có thể cần người dùng dùng mẫu rõ trong runbook. Không thêm modelround để chữa.
 
 Scheduled tồn tại qua restart; unknown không auto requeue, kể cả digest. CLIxemnote là dự phòng cho noteunknown; không bổ sung lệnh requeue/sửa lịch/nhắc định kỳ. Tick/pacing/queue có thể làm trễ hoặc missed; không cam kết từng giây/exactly-once/thiết bị đã đọc. Chỉ nhắn private đúng owneractive, không nhóm/người thứ ba. Không còn câu hỏi kiến trúc chặn công việc trong phạm vi đã duyệt; không tự chuyển phase khác hoặc merge.
+
+## Sửa PoC thành viên nhóm và bổ sung unfriend — 27/11/2026
+
+Yêu cầu người dùng: list-members bản cũ báo incomplete_members với nhóm thử3 người; sửa đường lấy member/profile, log field có/không không lộ UID, gộp chọn nhóm và cho nhập sai local tối đa3 lần; bổ sung unfriend1 thao tác có kiểm tra owner từDB. Chỉ sửa công cụ PoC, không triển khai4b, không merge/commit. Giữ nhánh hiện hành codex/phase-4a với baseline commit b803c42; code4a/PoC cùng có sẵn. Không đọc env/session/DB thật bằng công cụ nghiên cứu, không chạy pnpm start hoặc gọi Zalo/Gemini thật.
+
+### Nguyên nhân và SDK đã xác minh
+
+Code cũ getTrialGroup đòi currentMems phải là array, dù getGroupInfo có thể chỉ mang UID trong memberIds; list-members còn chọn memberIds rỗng thay vì fallback currentMems và bỏ dòng nếu profile thiếuid/name. Đã tái hiện8 dạng lỗi/thiếu bảo vệ trong test trước khi sửa. Chưa có summary payload live của nhóm3 người nên không khẳng định field cụ thể nào thực sự thiếu ở nhóm đó.
+
+Đọc lại cả types+JS package zca-js2.4.0: getGroupInfo/string[] có gridInfoMap, GroupInfo khai memberIds/currentMems, response bổ sung memVerList. memberIds là UID; currentMems cóid/dName/zaloName theo type nhưng runtime không được serializer bổ sung tự động. **Có** getGroupMembersInfo(string|string[]) trả profiles map cóid/displayName/zaloName. **Có** removeFriend(friendId) dùng một request xóa; không dùng removeFriendAlias hay phương thức đoán tên. Đường nguồn/dòng và giới hạn được ghi trong docs/research/ZALO_API_VERIFIED.md. Chưa xác minh encoding memVerList tổng quát; chỉ nhận UID hoặc UID_0 theo format mà method profile xử lý rõ trong source, không đoán cắt suffix bất kỳ.
+
+### Files và thay đổi
+
+- Tạo apps/server/src/poc/groups.ts: chung list-groups/list-members, unionUID từ các field đã nhận diện, bỏ bắt buộc currentMems. Nếu thiếu tên thì lấy profile tối đa1 batch50UID, vẫn hiện dòng UID che nếu profile thiếu. Tên làm sạch tối đa80codepoint, không xuất raw payload. Log group_member_fields chỉ field present/type/count, total/hasMore hợp lệ; member_uid_sources chỉ count, không dynamic keys hoặc UIDvalues.
+- Sửa poc/steps.ts: hai lệnh liệt kê dùng module chung, thêm unfriend đã xác minh; không sửa productgateway/AI/scheduler.
+- Sửa poc/safety.ts, runtime.ts, main.ts: OperationGate default2 giữ nguyên; riêng2 lệnh liệt kê trần3, unfriend trần1, không cho configure lớn hơn3. Giữ delay1500–2500ms/error latch/no retry/server.lock/savedsession. Help hiện14 lệnh. UID/link vẫn stdinẩn, khôngargv/file/log đầy đủ.
+- Tạo poc/owner-protection.ts: đọc bot.db bằng DatabaseSync readOnly, không Store/migrate/createDB; chặn mọi roleowner (kể cả historical/blocked) và bindingactive trên mọiaccount. Kiểm trướcconfirm và ngaytrướcremoveFriend. DBmissing báo rõ nguy cơ và chỉoperatornickphụ mới tiếp tục; DBexisting hỏng/khôngđọcđược/symlink failclosed. Không sửa/thu hồi allowlist.
+- Unfriend đòi gõ chính xácXOA, một removeFriend, không retry/undo. Ghi responseType/emptyString đã lọc rồi hỏi quan sát UI; không tự kết luận “đã xóa” chỉ vì API returned.
+- Tạo test/poc-members.test.ts(10tests), test/poc-unfriend.test.ts(6tests); thêm2 runtime tests vào poc-runtime.test.ts. Cập nhật POC_RUNBOOK, POC_RESULTS (ghi đúng lỗi do người dùng báo, bản sửa chưa live), ZALO_API_VERIFIED và PROGRESS.
+
+### UX và giới hạn thao tác
+
+pnpm poc list-groups: getAllGroups + batchgetGroupInfo<=50nhóm, chọn chỉ số, hiện thành viên + profile nếu cần ở thao tác3. Không nhập ID/link cho nhóm đang có trong danh sách. pnpm poc list-members: Enter cũng vào luồng chọn này; chỉ nhập ID/link từ câu hỏi đầu nếu nhóm đã biết không nằm trong danh sách, lúc đó2read là đủ.
+
+Nếu chọn0 sau khi đã tiêu2read, lần lấyinfo của nhóm ngoài là thao tác3; chỉ hiệntên/UID sẵn có và member_limit, **không gọi profile lần4**. Có thể chủ động chạy list-members riêng với ID/link ngoài danh sách để lấy profile. Đây là giới hạn do trần3, không phải lỗi che giấu. Inputinvalid hiện định dạng/số lần còn lại tối đa3; không có request trước khi format hợp lệ, lỗi SDK/HTTP không được hỏi lại để retry. Khôngphântrang, không batchlặp hoặc tìmngười hàngloạt.
+
+### Kiểm thử và review
+
+- Regression kiểm dữ liệu chỉUID thiếucurrentMems; memberIdsrỗng + cachecurrentMems; profile thiếuid hoặc thiếu thành viên; Enter/chọn nhóm cùnglần; input sai tốiđa3; UID_0 và formatkhôngbiết; diagnostics không leak rawUID/secret/dynamickeys; manualfallback sau2read không gọi lần4; >50UID chỉ1batch50.
+- Unfriend tests kiểm ownerblocked ởaccountkhác + activeemployee binding, đọc DB không thay rows/không tạoDB khi thiếu, DBhỏng failclosed, cancel sai chữ, recheck vừa được cấp quyền, một thao tác/no retry/no rawerrors/UID. Runtime tests xác minh trần3 thực tế khi listing và guard/xóa1lầnkhôngtạoDB.
+- Review độc lập chỉ đọc không thấy lỗi vật chất; các đề nghị coverage cho manualfallback/trầnruntime/activebinding/profile50 đã được bổ sung và pass.
+- pnpm typecheck: **exit0**.
+- pnpm lint: **exit0**.
+- pnpm build: **exit0**.
+- pnpm test: **21 file, 211/211 PASS** (baseline193 +18mới). Node SQLite ExperimentalWarning là cảnh báo baseline, khôngfailure.
+- pnpm poc --help: **exit0**, hiện unfriend và không login/thao tác Zalo. Help nạp env theo node/tsx script nhưng không in hoặc dùng keyGemini; không mởDB người dùng ở lệnhhelp.
+- Bốn check và help cuối chạy ngoài sandbox theo cơ chế pnpm/ACLlocal của các lượt trước. Test chỉfakeAPI/tempSQLite. gitdiffcheck khôngbáo lỗi whitespace (có warningLF→CRLF theo cấu hìnhGit).
+
+### Còn cần quan sát thật
+
+Người dùng cần dừng pnpm start rồi chạy lại list-groups hoặc list-members (Enter để chọn) trên nhómthử, xem member rows và field summaries mới. Nếu còn incomplete_members, gửi chỉ group_member_fields/member_uid_sources đãche; không gửi rawobject/link/UID. Formatmembertoken chưa xácminh sẽ bị từchối thay vì guess. Profilethiếu/tênbịẩn/batchtruncated không được gọi lại hoặc tự coi đủ.
+
+Unfriend mới chưa chạy thật; chỉ dùng UIDnickphụ đãkếtbạn và confirmXOA, xem UI để xácminh. Không gọi lại khi timeout. APIpresence và211testpass **không** phải kết luậnPoC liveHOẠTĐỘNG hoặc mởcổng4b. Khôngcó implementation4b, không thaypermissions, khôngmerge.
+
+## Đồng bộ toàn bộ đường chọn nhóm/tải thành viên của PoC gửi tin — 27/11/2026
+
+Người dùng báo list-groups đã chạy thật đủ3thànhviên/tên nhưng mention-one vẫn hỏi ID/link trực tiếp và incomplete_members. Đọc lại xác nhận steps.ts vẫn giữ getTrialGroup/groupRows cũ cho mention-one/many/all và send-resultgroup, trong khi listing đã chuyển sang helper mới. Lỗi đồng bộ luồng, không phải bằng chứng APIprofile hay mention không tồn tại.
+
+### Thay đổi trong phạm vi
+
+- Refactor apps/server/src/poc/groups.ts: export selectGroupAndMembers chung, trả groupID được chọn, tên làm sạch, danh sách UID/name đã normalize/hydrate và metadata quyền; list-groups/list-members, mention-one/many/all và send-resultgroup đều gọi hàm này. Xóa hoàn toàn getTrialGroup/groupRows trong steps.ts. Tìm kiếm toàn src/poc không còn hai symbol cũ; currentMems chỉ còn là một nguồn fallback được kiểm trong groups.ts, không còn điều kiện bắt buộc.
+- Tất cả các bước trên đều mở danh sách/sốthứtự; chỉ chọn0 mới hỏi ID/link. Kể cả nhómkhôngcó hoặc danh sáchtrống cũng phải chọn0. Đã bỏ shortcut Enter/ID/link ở đầu list-members. Localformat retries tốiđa3 giữ nguyên; HTTP/SDK lỗi dừng, khôngretry. Profile tốiđa1batch50UID, khôngphântrang, thiếuprofile vẫn hiệnUIDđãbiết. Nếu thật sự không có UIDhợplệ nào, vẫn failclosed với diagnostics/incomplete_members, không bịa người đểtag.
+- Sửa poc/safety.ts: OperationGate có ngân sách đọc/gửi riêng. Bước gửi được max4read **và** max1send, không lấy tổng5 để gửi thêm. Read thứ5/send thứ2 bị chặn trướcAPI. Legacybudget vẫn cho lệnh cũ2, listing3read và unfriend1. Delay/errorlatch/abort không đổi.
+- Sửa poc/runtime.ts chọn budget4+1 cho mention-one/many/all/send-result. Mọi sendMessage còn lại trongPoC chỉ qua gate.send, không có branch gửi lần2. send-result chỉprivate/group; both bị từchối trướcAPI, muốn thử2đích phải người dùng chủ động chạy2lần.
+- Mention hiệndanh sách từhelper; one chọn1chỉsố, many2chỉsốkhácnhau; all hiện lựa chọn0Tấtcả rồi yêu cầuGUI riêng. send_preview xuất nội dungASCII cốđịnh thực gửi, group/name người nhận đãlàmsạch/mask, khôngrawUID/link. Không có send trước preview vàchữGUI; hủy/chọnsai khônggửi.
+- Đối chiếu types+source cài **zca-js2.4.0**: sendMessage.d.ts Mention{pos,uid,len}/MessageContent.mentions; sendMessage.js:121–140 chỉ serialize choGroup và uid=-1→type1. Có nhánh tag-all thật trong API sendMessage, không đoán hàm mentionAll hay fallback chữ@. getOwnId.js là getter context local khôngHTTP. Quyền admin/tag-all vànotification thật vẫn chưa được agent nghiệmthu; CLIghi permissionRequirementVerified=false. Thiếu method đã xácminh ởruntime→api_not_found, không đoán APIkhác.
+- Không đổi join-group-link (chỉ đọc metadata đểjoin, không tiêu thụ danh sáchmember), friend/ownerguard/scheduler/AI/productgateway. Không4b hoặc merge/commit; giữ nguyên các thay đổi PoC trước đó trong working tree trên codex/phase-4a.
+
+### Tests/review/checks
+
+Tạo test/poc-group-send.test.ts **17tests**: 3kiểu mention vớiUID-onlygroupdata/profile/name/preview/consent/structuredoffsets; send-resultgroup cùnghelper; cancel, profileSDKerror, manualnumeric/link sau0, budget4read+1send, read5blocked/send2blocked, bothrejected, duplicate/outofrange member, tag-all bắtbuộc0+GUI, SDKsenderror/missingreceipt chỉ1attempt. CóRED ở đườnggetTrialGroup cũ trước khi thay, sau đóGREEN. Thêm1 runtimeintegrationtest cho budget thật +delay giữa3reads/1send. Điều chỉnh các testcũ theo UX mới vàsend-result một tin, giữ coverage profilefallback/privacy/inputbudget3/readonlyowner/unfriend.
+
+Reviewer độc lập không thấy lỗi vật chất trong code; các gap có ích (manuallink, wrongindices, allconsent, SDKerror/missingreceipt, read5boundary) đã được bổ sung và pass. Đã sửa các chỉ dẫn cũ còn sót trong POC_RUNBOOK và cập nhật POC_RESULTS với đúng lời người dùng xác nhận listing, không nâng các bướcgửi thành liveHOẠTĐỘNG.
+
+- pnpm typecheck: **exit0** (đợi session kết thúc, không suy chỉ từ việc tsc đã bắt đầu).
+- pnpm lint: **exit0**.
+- pnpm build: **exit0**.
+- pnpm test: **22file,229/229PASS** (baseline211 +18testsmới). Node SQLite ExperimentalWarning vẫn là cảnh báo, khôngfailure.
+- pnpm poc --help: **exit0**, không login/call Zalo. Các check chạy như các lượt trước với quyền thực thi pnpm/ACLlocal; test chỉfakeAPI/tempDB, không dữliệu/phiên thật.
+- gitdiffcheck không có lỗiwhitespace; có cảnh báoLF→CRLF theo cấu hình Git.
+
+### Nghiệm thu còn lại
+
+Chưa chạy lại mention/send-result trên tài khoản thật trong phiên sửa. Người dùng dừng pnpm start, chạy riêng mention-one/many/all, chọnnhóm→chọnmember/0all→kiểmpreview→GUI, sau đó xácnhậnnotification trênnickphụ. Giữ một listener và khôngretry SDK/unknown. Bướcgửi có thể dùng4read trong nhánhngoài danh sách (listIDs+batchinfo+manualinfo+profile) rồi1send; listingthuần còn3read nên có thểthiếu tên trong nhánhngoài và hiệnbudgetwarning. Không tự tăng trần hoặc gọi trangtiếp.
+
+Không còn đườngcũ phụthuộc currentMems cho các bước dùngmember. Tên/memberlist có thể không đủ theo privacy/schema; không hứa hết incomplete_members ở mọi payload thiếuUID hoặc encoding chưa xácminh. Userquan sát listing3member là bằng chứng của listing đó, không tự chứng minh tag-all/quyền/notification/groupdelivery. Không chạy bot, gửi tin thật, sửa .env/session/DBthật hoặc merge trong phiên này.
+
+## Nhãn @All và preview có chú giải tên — 27/11/2026
+
+Nguồn quan sát thật do người dùng xác nhận: tag1/người và nhiều người được Zalo hiện tên thật thay chữ giữchỗ, không cần sửa; tag-all chữ@TatCa được tôxanh vànotification thật đã đến, nhưng người dùng muốn hiển thị@All. Bot không owner/admin của nhómthử vẫn gửiđược. Không thu thập UID/tên nhóm thật/lograw; chưa có timestampAPI cụthể kèm quan sát. Ghi lại đúng phạmvi này trong POC_RESULTS, không tự kếtluận permission cho mọi nhóm hoặc notification riêng của mọi nick.
+
+Đã đọc lại types+JS installedzca-js2.4.0: Mention{pos,uid,len}/MessageContent.msg/mentions tại dist/apis/sendMessage.d.ts:56–91; handleMentions tại sendMessage.js:121–142 giữ chuỗi msg nguyên vẹn, uid=-1→type1; handleMessage:164–202 gửi message:msg + mentionInfo. SDK không thay nhãn. Tìm types/JS/Markdown của package không có quy định@All là chữ chuẩn bắtbuộc. Đã ghi **chưa xácminh** và chọn@All làm giảthiết hiểnthị cần thửlại, không nói SDK hoặc mọi client bắtbuộc tựthay.
+
+Sửa duy nhất code nhãn/preview tại apps/server/src/poc/steps.ts: tag-all@All, pos theo prefixhiệntại10/len4; giữ uid=-1. Payload/tagngười @ThanhVien1/2 cùng offsets giữ nguyên. send_preview.text là chuỗi gửi nguyên vẹn; annotatedText thêm tên profile đã làm sạch trong ngoặc cạnh từng token cá nhân, chèn từphải sangtrái để không dùng sai offset. Phầnngoặc không đưa vào msg, không làm đổi mentions. Với all, annotatedText=text. Giải thích tên client có thể khác profile, sourceSDK chỉ chứngminh payload giữnguyên, hànhvi Zalo đổi tên là quan sát do người dùng cungcấp.
+
+Thêm3 regression vào test/poc-group-send.test.ts: thấyRED trước sửa (len6, thiếu annotatedText) vàGREEN sau sửa; all exact{uid:-1,pos10,len4}, slice@All, không@TatCa, previewtextkhớp và permissionRequirementVerified=false dùisOwner/isAdminfalse; two cá nhân preview cótên đúng nhưng payloadkhôngcóngoặc/offsets khôngđổi. Cập nhật kỳvọng nhãn cũ của testmention-all sẵn có. Không thay đọc/gửi budget4+1, consentGUI, ownerguard, dataresolver, APIcalls hoặc policyretry.
+
+Kết quả cuối:
+- pnpm typecheck: **exit0**.
+- pnpm lint: **exit0**.
+- pnpm build: **exit0**.
+- pnpm test: **22file,232/232PASS** (229 trước +3mới). Có SQLite ExperimentalWarning nhưbaseline, khôngfailure.
+- Test dùng fakeAPI/tempDB, không gọiZalo/Gemini thật, không đọc/sửa .env/session/DBthật. Check qua cùng cơ chế quyềnpnpm/ACLlocal như trước.
+
+Files sửa trong lượt này: src/poc/steps.ts, test/poc-group-send.test.ts; docs/research/ZALO_API_VERIFIED.md, POC_RESULTS.md, POC_RUNBOOK.md và docs/PROGRESS.md (codepaths tươngđối apps/server). Các thay đổi PoC trước đangtrong workingtree được giữnguyên, không dọn/commit/merge. Nhánh giữcodex/phase-4a, không triểnkhai4b từyêucầu này.
+
+**Còn cần thửlại** pnpm poc mention-all thủcông, nhómđượcphép, xempreview@All rồiGUI vàkiểm UI/notification. Chưa đánh dấu bản@All đãlivepass; giữpermissionRequirementVerified=false, cần thửlại ởnhómthực tế đượcphép. Không tự gửi thêm để thửnhiềunhãn, không suy quyềnchung từmộtnhóm thử khôngowner/admin.
+
+
+## PoC: stage và stack an toàn cho lỗi friend-request — 27/11/2026
+
+Yêu cầu: điều tra sdk_error/TypeError giữa login_started và login_restored, trước phone prompt; đối chiếu API, thêm stage/frame an toàn cho lỗi PoC, test và tài liệu. Giữ nhánh codex/phase-4a, không merge, không thêm retry.
+
+Đã đối chiếu installed zca-js2.4.0: sendFriendRequest(msg,userId) có thật và code gọi đúng. Login/options/session loader giống nhau giữa friend-request và friend-lookup; executeStep chỉ chạy sau login_restored. Method gửi thiếu là api_not_found sau login, không giải thích log lỗi trước login_restored. SDK khởi tạo listener/API factories trong login; HTTP version detection có thể nuốt lỗi, guard đã bọc native fetch TypeError thành sdk_error. **Chưa đủ dữ liệu xác định nguyên nhân gốc live cụ thể**: không có frame cũ, chưa xác nhận DNS/transport hay field SDK nào thiếu. Không tuyên bố đã sửa được lỗi live bằng cách đổi tên API hoặc ép cấu hình SDK.
+
+Đã sửa phần làm mất bằng chứng lỗi: stage cố định xuyên runPoc/gate/fetch, lỗi session/client/login/lookup/gửi/listener và cleanup. Giữ sdkClass, top frame an toàn (source-local function, file tương đối và dòng), numeric HTTP/SDK code, cause transportCode theo enum hữu hạn. Không đưa raw error/cause/message/stack, URL, hostname, UID/số/cookie/key hoặc đường dẫn user vào log. Frame không xác minh được bỏ qua/stackAvailable=false. Cleanup lỗi không đè nguyên nhân đầu; lock vẫn được giải phóng trong test.
+
+Regression: RED 5 test trước triển khai vì mất stage/frame; GREEN sau sửa. Tái hiện cả hai command login TypeError trước phone prompt; fetch TypeError qua guard giữ sdk_error/login_http và frame/cause enum; một lần lookup khác dùng cùng fake session vẫn thành công; method thiếu sau login; lookup/send_friend_request/create_client/load_group và cleanup độc lập; stack giả chứa UID/URL/path/message không rò dữ liệu. Mọi test dùng API/fetch giả và thư mục tạm, không gọi Zalo/Gemini thật, không đọc/sửa .env, session hoặc DB thật. Các thay đổi PoC sẵn có được giữ nguyên.
+
+Kiểm tra local: pnpm typecheck, pnpm lint, pnpm build đều exit0; pnpm test **23 file, 251/251 PASS** (232 trước +19 mới). SQLite ExperimentalWarning như baseline. Cập nhật docs/research/ZALO_API_VERIFIED.md và POC_RUNBOOK.md với nguồn/signature, giới hạn kết luận và cách lấy một dòng lỗi đã lọc ở lần chạy thủ công tiếp theo. Không đánh dấu friend-request live đã sửa xong khi chưa có bằng chứng mới.
+
+Rà soát độc lập phát hiện thêm catch nuốt lỗi stop trong observeSession; đã bổ sung cleanup_failed và 3 regression cho stop lỗi lần đầu, giữ lỗi observer chính, cleanup của login trả về sau timeout. Chạy lại đủ bốn lệnh sau chỉnh sửa: tất cả exit0, 251/251 test. Không còn dùng kết quả 248 test trước rà soát làm kết quả cuối.
+
+
+## Ngoại lệ chủ/binding chỉ cho PoC unfriend — 27/11/2026
+
+Người dùng yêu cầu thử unfriend với tài khoản chính do chính mình sở hữu, đang là UID chủ. Thay đổi giới hạn trong apps/server/src/poc/steps.ts và banner help PoC: guard readOnly vẫn nhận diện owner/binding; thay vì từ chối tuyệt đối, hiện unfriend_owner_warning với hậu quả bot không còn nhắn riêng được cho tài khoản này và phải kết bạn lại. Chỉ chuỗi chính xác XOA CHU cho phép tiếp tục; không trim, không đổi hoa/thường, không chấp nhận XOA/GUI hoặc ký tự thừa. UID không được bảo vệ giữ xác nhận XOA. UID vẫn nhập qua stdin ẩn, không đưa vào argv/log đầy đủ.
+
+Vẫn kiểm DB lần nữa ngay trước removeFriend. Nếu mới có binding sau xác nhận XOA, cảnh báo và yêu cầu XOA CHU trước khi gọi API. Ngoại lệ chỉ là xác nhận cho UID trong lần chạy này, không có cờ/env/quyền lưu lại, không thu hồi owner, không sửa binding hoặc dữ liệu DB. DB đọc lỗi vẫn owner_check_failed, không cho vượt qua. Vẫn tối đa một removeFriend, không retry/undo; không sửa owner-protection.ts, API ZCA hoặc đường code sản phẩm. Không chạy unfriend/live Zalo thật trong lúc sửa.
+
+Tài liệu POC_RUNBOOK mục9b cập nhật cả luồng thường/ngoại lệ/cấp binding trong lúc chờ, cảnh báo, giới hạn và thao tác tự kết bạn lại. Ghi rõ: **quy tắc “sản phẩm không xóa bạn chủ nhà hàng” là đề xuất chưa chốt và sẽ bàn lại**; ngoại lệ PoC không quyết định chính sách sản phẩm và không được nối vào sản phẩm/AI.
+
+Test tại poc-unfriend.test.ts: thấy RED trước sửa (11 trường hợp thất bại vì protected_owner), GREEN sau sửa. Bổ sung 10 test ngoài 6 cũ, tổng16 trong file: exact phrase và các biến thể bị hủy; owner kể cả blocked và binding active được xóa đúng UID một lần sau xác nhận; cảnh báo mất khả năng nhắn riêng/kết bạn lại; byte DB SQLite tạm trước/sau không đổi; binding mới cần xác nhận mạnh; DB check cuối lỗi ngăn side effect; SDK lỗi không retry và không lộ UID/exception. Sửa kỳ vọng test từ chối tuyệt đối cũ theo yêu cầu mới, giữ test bình thường XOA, dữ liệu DB thiếu/hỏng và readOnly guard.
+
+Kiểm tra sau code/help/docs: pnpm typecheck **exit0**, pnpm lint **exit0**, pnpm build **exit0**, pnpm test **23 file,261/261 PASS** (251 trước +10). SQLite ExperimentalWarning như baseline. Chỉ dùng fetch/API giả và DB/thư mục tạm; không đọc/sửa .env, phiên hoặc DB thật. Các thay đổi sẵn có giữ nguyên. Không commit/merge; nhánh codex/phase-4a. Chưa xác nhận ngoại lệ đã chạy live; người dùng sẽ chủ động chạy pnpm poc unfriend và tự kết bạn lại sau thử.
+
+
+## Vào nhóm bằng link trực tiếp trong chat — 27/11/2026
+
+Người dùng đã thu hẹp yêu cầu: bỏ nhận sự kiện lời mời đến/tự chấp nhận; **chỉ tích hợp vào nhóm bằng link để thử thật trên Zalo, không dùng terminal PoC**. Đã tạo nhánh codex/phase-4b giữ toàn bộ thay đổi sẵn có, không stash/reset/commit/merge. Thiết kế và kế hoạch: docs/superpowers/specs/2026-11-27-phase-4b-chat-design.md và plans/2026-11-27-chat-join-group.md. Các chức năng khác của bản thiết kế4b là để sau, không tự triển khai.
+
+Thay đổi sản phẩm:
+- src/zalo/group-link.ts: URL parser local/canonical hóa hostname, nhận link trong câu, loại nhiều link/query/hash/tên miền giả, kể cả URL hostname mã hóa; không để link lên Gemini/history. Nhận confirm/cancel/help local.
+- src/conversation/group-join.ts và orchestrator.ts: auth chủ active/chat riêng, preview tên/số thành viên, xác nhận ok/đồng ý/gửi hoặc hủy/không qua Zalo. Một pending/chủ, không thay âm thầm, TTL mặc định5phút, kiểm quyền lại trước API; local reply không vào ngữ cảnh AI. Link có prefix chứa secret vẫn bị lớp privacy từ chối, không bỏ kiểm secret ngoài URL hợp lệ.
+- db/group-join-store.ts + migration/schema/store: SQLite v4, group_join_actions, audit chỉ metadata/đích che, breaker; transaction claim trạng thái sending trước gọi SDK; restart sending→unknown, xóa link khi kết thúc/hết hạn, prune và purge liên quan. Unknown/inflight theo toàn bot account+group, kiểm atomically cả khi xác nhận pending của chủ khác, không thực hiện lại. Nhóm khác vẫn có thể dùng sau unknown. Không sửa role/quyền/binding khách, chưa tạo group_bindings hoặc bật gửi nhóm.
+- zalo/gateway.ts, types.ts, main.ts: reuse đúng API/session/listener server, chia sẻ queue/delay/rate cap với gửi riêng. getGroupLinkInfo một lần để preview; joinGroupLink đúng1lần sau confirm; tối đa1getGroupInfo+getOwnId local để kiểm membership, không phân trang/poll/retry. Rỗng không phải joined; absence không phải bằng chứng chưa là member. Code240 nói nhóm cần duyệt, không khẳng định request đã tạo;178 vẫn cần bằng chứng membership. Các promise SDK có observer cho restriction về muộn sau deadline, callback main lưu breaker.
+- config.ts/.env.example: GROUP_JOIN_CONFIRM_SECONDS=300, GROUP_JOINS_PER_DAY=3 theo khách, GROUP_JOINS_SYSTEM_PER_DAY=10 toànDB, ngày Việt Nam; hạn mức reservation tại claim, không tự đổi .env thật. cli.ts thêm admin reset-group-join-breaker với đúng --confirm MO_LAI_VAO_NHOM sau khi Admin kiểm tra thủ công; không replay hành động cũ.
+
+Test: test/chat-join.test.ts18, test/group-join-store.test.ts5, thêm9 gateway cases (32 test mới so với261). RED14 trước tích hợp; encoded hostname2RED trước sửa parser; GREEN cuối. Bao gồm preview/confirm/cancel/TTL/isolation/dedupe/revoke, newlink không đổi pending, unknown không retry/cross-owner pending cũ, caps/breaker, crash recovery, audit không link/UID/nội dung, purge và migrationv3→v4 giữ owner, callback restriction sau timeout, rỗng và membershipverification, quyền sau pacing. Reviewer độc lập đọc-only phát hiện hai lỗi scope uncertainty và hostname mã hóa; đã sửa/test lại, reviewer xác nhận không còn issue quan trọng trong phạm vi.
+
+Kết quả cuối: pnpm typecheck **exit0**, pnpm lint **exit0**, pnpm build **exit0**, pnpm test **25file,293/293PASS**. SQLite ExperimentalWarning nhưbaseline. Không dùng test giả làm chứng minh join thật. Cập nhật README, .env.example, MANUAL_TEST, POC_RESULTS và ZALO_API_VERIFIED với cách dùng/nguồn/giới hạn. Giữ CLI PoC độc lập, không import consent/runtime vào sản phẩm.
+
+Đã tiến hành bật bot để người dùng thử thật: preflight chỉ đọc cờ cấu hình/sự tồn tại phiên/lock, không in giá trị .env/cookie/UID; có phiên đã lưu và chưa có server.lock. Khởi động build mới bằng tiến trình node nền cửa sổ ẩn trên máy này (PID14760), dùng .env local qua runtime bình thường, không in secret. Health local **HTTP200, status=ok, zalo=online**; kiểm tiến trình còn chạy và server.lock đúng PID đã mở. Startup áp dụng migration4 theo luồng app, không sửa dữ liệu phân quyền. Không tự gọi join, không gửi link thử, không chạy PoC hoặc nhận/accept friend event; chỉ user gửi link và đồng ý qua chat mới kích hoạt join. Sau khi bật bot vẫn phải giữ máy/mạng hoạt động.
+
+**Chờ nghiệm thu live:** người dùng gửi link nhóm được phép qua chat riêng, xem preview rồi đồng ý, kiểm membership hoặc yêu cầu duyệt trong Zalo. Chưa có quan sát xác nhận join-chat thành công trong phiên triển khai này; không ghi đãlivepass từ healthonline. Không merge nhánh.
+
+
+## Luồng chat v2 tự thực hiện theo yêu cầu đã chốt — 27/11/2026
+
+Người dùng đổi thiết kế: link/số riêng tự thực hiện rồi báo kết quả, cấp số Nhóm1/2 theo khách, gửi/lịch nhóm theo số, mặc định@All nếu không chỉ định người; có tagtên thì chỉtagngười thật. Người dùng xác nhận “Nhắn và đặt lịch luôn; chỉ hỏi khi chưa rõ nhóm, người hoặc giờ”. Không yêu cầu duyệt lại. Spec/plan: 2026-11-27-chat-actions-v2.md trong docs/superpowers/specs và plans. Giữ codex/phase-4b, không commit/merge, không thêm friend-events/autoaccept/unfriend vào sản phẩm.
+
+Triển khai:
+- ChatGroupJoin tự preview nội bộ rồi claim và join một lần, không chờ ok. Khi membership đã xác minh, gán group_bindings số ổn định theo khách và duy nhất group_id; nhóm không được gán qua khách/tài khoản khác. Link lặp tới membership đã biết/đang duyệt/unknown có thể đọc membership một lần để cập nhật, không tự join lại trạng thái approval_required/unknown. Không gán số khi chưa xác minh. Số không đổi qua restart/đổi tên; /nhom liệt kê.
+- conversation/group-command.ts nhận số Việt Nam riêng (+84/0), parser nhóm/giờ/ngày/tên/body theo backend. Thời gian trước câu lệnh là giờ gửi; giờ trong body được giữ là nội dung. Hỗ trợ ngày mai/hôm nay/ngày rõ hoặc khoảng sau; ngày/giờ chưa rõ thì hỏi. Nhóm0/số quá lớn không fallback sang nhóm duy nhất, thiếu người sau tag không defaultAll.
+- conversation/zalo-actions.ts thực hiện lookup/request từ số mà không AI, không lưu số thô; kết quả riêng về chủ. Lời mời requested không có nghĩa đãthànhbạn; SDK225/unknown/restriction báo đúng mức. Contact reservation atomic theo bot account/UID chặn hai khách gửi trùng; recovery trạng thái đanggửi thànhunknown.
+- Gửi nhóm/lịch nhóm qua localservice, không cần xác nhận. Chỉ khi không đủ nhóm/người/giờ mới có clarification TTL5phút. Có lựa chọn đánh số, alias theo khách/nhóm/UID, đổi lệnh/link/số thì bỏ lựa chọn cũ. Backend đối chiếu tên có dấu trước, không tự coi Hùng/Hưng là cùng người. Alias UID khôngcòntrong roster phải chọn lại. Roster<=50, chưađủ thì không coi match đơn là unique. AI chỉ gợi ý candidates khi cần, một generate terminal, khôngcontinuation; tên đãlọc, mãứngviêntạm, không UID/phone/link/body gửi nhóm tới AI. Đầu ra chỉ ánhxạ vào roster thật và còn cần người chọn nếu chưa xácđịnhchắc.
+- Gateway dùng đúng findUser/sendFriendRequest/getGroupInfo/getGroupMembersInfo/getOwnId/sendMessage có thật của SDK2.4.0. Cùng phiên/listener/queue/pacing. GroupText dựng metadata mentions -1/pos/len choAll hoặcUIDngười, không cùngAllkhi chọnngười; Unicodebody giữ offsetsJS. SDKsend kiểm lại membership vàauth bêntrongqueue ngaytrướcnetworksend, người đãrời/khôngverify thìtừchối, không tựthay bằngAll. ID server chỉ là accepted, không delivery/read.
+- SQLite migration5/schema/ZaloActionStore lưu groupbindings, bot_contacts, ledger scheduled/sending/sent/unknown/failed/cancelled/missed, audit chỉmetadata, clarification vàaliases; transaction reserve trướcsideeffect, recover sending->unknown không replay, giữ scheduled qua restart, purge theo khách vàprune nội dung kếtthúc. Scheduler gọi groupTick mộtlần, claimatomic trướcread/sideeffect, kiểm active/binding/membership/grace tại lúcgửi, expected-state finish khôngđèworkerkhác, abortkhiSchedulerstop. /lich và /huy-lich dùngđược cảlịchriêng/nhóm. Kếtquảlịch/missed/failure báo riêngchủ nếu còn quyền.
+- Hạn mứcenv mặc định: friend5/khách20/system/ngày, groupmessage50/khách200/system/ngày, maxmentions10, join3/khách10/systemnhưtrước; ngàyViệtNam. Breaker chủđộng persistent, nhậncảrestriction vềmuộn; Admin reset-zalo-action-breaker --confirm MO_LAI_THAO_TAC saukiểmtraZalo, khôngchạy lại actioncũ. Không sửa .env thật hoặc role/alloweduser/bindingquyềnchủ.
+
+Test/verification: 5 ca đầu RED trướccodev2; thêmcase disambiguation/alias/time/job/dedupe/quotas,privacy/crosscustomer/purge/restart/claimconcurrency. Reviewerđộc lập phát hiện incomplete-rosterfalseunique, phonetrongtênlọtAI, pendingapprovalresubmit, URLtrongtaglọtAI vàgroup0; tấtcả cóRED→GREENregression. ThêmtestHùng/Hưng+stalealias, targetoversize/baretag, structuredmentions/SDKargorder/pre-sendmemberleft. Casev1 cóxácnhận được cậpnhật sang semanticsauto, khônggiữtest đòi hỏi hànhvị cũ. Reviewer xácnhận cácfix; ràsoátcode readonly, không đụng phiên/DBthật.
+
+Kếtquả cuối saucode: pnpm typecheck **exit0**, pnpm lint **exit0**, pnpm build **exit0**, pnpm test **27file,324/324PASS**. SQLiteExperimentalWarning nhưbaseline. README/.env.example/MANUAL_TEST/API_VERIFIED/POC_RESULTS cậpnhật; codekhông lấykếtquảmock làmnghiệmthulive.
+
+Nạp bản mới: dừng đúng node botv1 tôi đãbật PID14760, kiểm filename server.lock trong DATA_DIR cấu hình, realpath khôngsymlink/root, PID và nonce trước/sau khôngđổi, chỉ dọn khóa của tiếntrình đó saukhiđãchếtdừng; không tự reclaimkhóa khác. DATA_DIR nằm ngoài repo nên lầncheckworkspaceroot banđầu dừngtrước tácđộng, sauđó giới hạnđúng configuredDATA_DIR vàfilekhóa sởhữumới làmtiếp. Khôngđọcin secret/session/UID/.env values, không xóaDB/phiên. Khởiđộng nodev2nền cửa sổẩn PID20648, dùngruntime .env local bìnhthường, migration5 quaappstartup. Healthđầutiên503/connecting khiđangkhôiphụcphiên; kếtquảready đượcghi tiếp bên dưới.
+
+Chưa tự gửi link/số/tin nhóm để testthật. Chủ tự nghiệmthu từZalo, không cầnterminalPoC. Máy này phải bật/cómạng; chưa triểnkhai serverngoài. Khôngmerge.
+
+Xác minh runtime cuối: **HTTP200, status=ok, zalo=online**, server.lock khớp PID20648 của bảnv2 vừa bật. Bot sẵn sàng để chủ gửi link/số/lệnh nhóm từ điện thoại. Chưa tự thực hiện side effect nghiệmthu; kếtquả live cần chủ quan sát.
+
+## Sửa nhận diện link nhóm từ rich preview — 27/11/2026
+
+Zalo có thể gửi nội dung tin nhắn kèm tiêu đề nhóm và dấu câu quanh URL, thay vì chỉ chuỗi URL thuần. Parser tham gia nhóm nay trích đúng một URL HTTPS `zalo.me/g/<mã>`, bỏ dấu câu kết thúc an toàn, vẫn từ chối query/hash hoặc nhiều link. Thêm regression test cho rich-preview title; test luồng join **19/19 pass**. Không tự gửi lại link cũ; sau khi bot online, chủ gửi lại link cần tham gia.
+
+Số điện thoại cũng được xử lý tương tự: parser nhận đúng một số Việt Nam hợp lệ nằm trong nội dung preview/tên liên hệ, chuẩn hóa về dạng `0...`, nhưng không tự hành động nếu có nhiều số hợp lệ hoặc chuỗi không đủ định dạng. Thêm regression test preview số điện thoại; test chat actions **23/23 pass**, typecheck pass.
+
+Sửa thêm cú pháp nhóm: `nhắn nhóm 1 tag Hùng lau sàn` (không có dấu hai chấm) được tách thành tên Hùng và nội dung “lau sàn” khi tên là một từ; lỗi cú pháp được trả cục bộ, không rơi xuống Gemini. Test chat actions **24/24 pass**, build pass.
+
+## Trích URL từ rich preview/card Zalo — 27/11/2026
+
+Thêm `zalo/link-extractor.ts`: đọc `data.content`, các trường URL an toàn trong `attachments` và duyệt đệ quy `params`; giải mã `&amp;`, chuẩn hóa dấu câu, lọc HTTPS/HTTP và loại trùng, không throw. `normalizeMessage` dùng URL trích được khi card không có nội dung chữ, nên card mời nhóm có thể đi qua cùng luồng join hiện có. `DEBUG_LINK=1` chỉ ghi loại tin và số URL, không ghi URL/token/nội dung. Thêm 4 case extractor và case normalize rich preview. Kết quả: **pnpm typecheck/lint/build/test pass; 27 file, 331 test**.
+
+Bổ sung theo type ZCA-JS `TAttachmentContent`: card thực tế có thể đặt `href/thumb/params` trực tiếp trong `data.content` object, không có `data.attachments`. Extractor nay đọc cả các field trực tiếp này; regression gateway **32/32 pass**.
+
+## Styles cho thông báo thao tác — 27/11/2026
+
+Thêm `zalo/notification.ts` với `buildNotification`, `buildOperationalNotification` và `addStyle`; text sạch không markup, emoji tiêu đề, nhãn **Chi tiết**, màu ZCA-JS map đúng (`b`, `c_f27806`, `c_15a85f`, `c_db342e`) và offset UTF-16 khớp API. Gateway gửi `MessageContent {msg, styles}` qua queue; fallback text thuần vẫn giữ cho mock/kênh không hỗ trợ. Chỉ áp dụng cho thông báo local/action và scheduler; câu trả lời Gemini giữ nguyên. Test mới 2 case; typecheck/lint/build pass, toàn bộ test trước đó **334/334 pass**.
+## Triển khai VPS — 27/11/2026
+
+Kiểm tra VPS bằng tài khoản `zalobot`: Node24.11.1, pnpm11.25.0, PM2 có `zalo-bot`; trước triển khai PM2 crash-loop do `server.lock` trỏ PID đã chết và health down. Đã tạo source backup và SQLite snapshot bằng `VACUUM INTO` sau khi dừng bot, không chạm `.env`, DB gốc hoặc session. Sửa `acquireProcessLock` reclaim có điều kiện stale PID chết và kiểm tra nội dung file không đổi; PID đang sống/malformed vẫn fail closed. Upload staging sạch, install/build trên VPS, giữ bản cũ rollback, khởi động lại PM2 bằng `npm start`; xác nhận **health HTTP ok, zalo online**, PM2 `enabled/active`, `pm2 save` thành công. Tạo `scripts/deploy-vps.ps1` dùng SSH key/agent, không chứa mật khẩu.
+## Sửa truy vấn nhóm và card danh bạ trên VPS — 28/11/2026
+
+Live test cho thấy bản VPS cũ rơi các câu “Danh sách nhóm đang có”, “Nhóm 1 tên gì” xuống Gemini, và card danh bạ có số không được nhận. Đã bổ sung pattern truy vấn nhóm tự nhiên, extractor `phone/phoneNumber` trong `data.content`/`params` của card ZCA-JS, và regression tests. Local: typecheck/lint/build pass, **28 file, 336 test pass**. Đã backup source + `bot.db`, `bot.db-wal`, `bot.db-shm` sau khi dừng PM2, upload staging sạch, chuyển phiên bản giữ rollback, rồi restart bằng PM2. Xác nhận `health={"status":"ok","zalo":"online"}`, PM2 startup enabled/active và `pm2 save`; không reboot, không ghi đè `.env`/data/session.
+## Sửa card danh bạ không phản hồi — 28/11/2026
+
+Mở rộng extractor cho card ZCA-JS có `content/params` là JSON hoặc chuỗi tham số (`phone=...`), chỉ đọc các khóa điện thoại tường minh và không đoán từ UID. Thêm regression test; local **28 file, 337 test pass**, typecheck/lint/build pass. Đã triển khai lại VPS với backup trước chuyển phiên bản; PM2 `zalo-bot` online, health `{"status":"ok","zalo":"online"}`, startup enabled/active, không reboot và không ghi đè `.env`/database/session.
+
+## Trạng thái tham gia nhóm rõ ràng — 28/11/2026
+
+Thông báo vào nhóm nay phân biệt mã nhóm ổn định và trạng thái: đã ở trong nhóm (không gửi lại), đã tham gia, yêu cầu đang chờ duyệt, và yêu cầu đã được duyệt khi lần kiểm tra sau xác nhận bot là thành viên. Khi kiểm tra phát hiện bot không còn trong nhóm đã bind, bot báo cảnh báo và không tự gửi lại yêu cầu. Bổ sung regression test cho chuyển trạng thái chờ duyệt → đã duyệt; không ghi UID/link đầy đủ vào log.
+
+Đã triển khai bản build này lên VPS sau khi sao lưu source và các file SQLite lúc bot dừng; không ghi đè `.env`, database hoặc session. PM2 `zalo-bot` online, health `{"status":"ok","zalo":"online"}`, `pm2-zalobot.service` enabled/active và đã `pm2 save`.
+
+## Giao diện quản lý web — 29/11/2026
+
+Đã upload source `apps/web`, cài dependency và build thành công trên VPS (`vite build`, tạo `apps/web/dist`). Bot không bị dừng; health vẫn `{"status":"ok","zalo":"online"}`. VPS hiện chưa có Nginx/reverse proxy và giao diện quản lý chưa được mở public để tránh phơi API quản trị chưa có lớp xác thực; cần chốt domain, HTTPS và cơ chế đăng nhập trước khi phục vụ Internet.
+
+Preview nội bộ chạy bằng PM2 `zalo-web` tại `127.0.0.1:4173`, proxy `/api` sang bot `127.0.0.1:3000`. API server đã build/restart; health và `/api/status` trả lời bình thường. Truy cập từ máy cá nhân qua SSH tunnel, không mở cổng public.
+
+## Cập nhật tính năng lịch nhóm và quản trị — 29/11/2026
+
+Đã đồng bộ bản cập nhật lên VPS: lịch nhắn nhóm hằng tuần theo giờ Việt Nam, nhóm đánh số riêng theo từng tài khoản và API gán nhóm, ghi chú nhắc lúc 06:00 với đánh số/đánh dấu hoàn thành, cùng giao diện web quản lý tương ứng. Parser giữ nguyên nội dung sau dấu hai chấm (ví dụ “gửi lịch”), và các ghi chú bị giới hạn độ dài được ưu tiên luân phiên để không bỏ sót lâu dài. Vite preview cho phép cả hostname nip.io và `admin.phonghuynh.dev`.
+
+Kiểm tra trên VPS: typecheck, build server, build web và toàn bộ test đều pass trước khi restart PM2 và kiểm tra health.
+# Cập nhật 2026-11-30
+
+- Thêm vai trò `store_manager` (chủ cửa hàng): dùng được các chức năng nhóm, ghi chú, lịch và Gemini như chủ; bị từ chối riêng thao tác gửi lời mời kết bạn.
+- Dashboard cho phép chọn vai trò khi cấp quyền; CLI hỗ trợ `pnpm admin add-store-manager --customer <mã-khách> --uid-stdin`.
+- Migration SQLite v6 giữ một owner đang hoạt động cho mỗi khách hàng; đã kiểm thử 30 file / 349 test trên VPS.
+

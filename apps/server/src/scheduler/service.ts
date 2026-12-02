@@ -3,6 +3,7 @@ import type {Config} from '../config.js';
 import type {Store} from '../db/store.js';
 import type {Job} from '../db/job-store.js';
 import type {SafeLog,SendOutcome,ZaloGateway} from '../types.js';
+import {buildOperationalNotification} from '../zalo/notification.js';
 
 /** One serial worker; SQLite leases also protect separate overlapping worker instances. */
 export class Scheduler {
@@ -13,9 +14,10 @@ export class Scheduler {
  private started=false;
  private bootHandled=false;
  private stopTask:Promise<void>|undefined;
+ private readonly actionAbort=new AbortController();
  private readonly bootId=randomUUID();
  private readonly heartbeats=new Set<ReturnType<typeof setInterval>>();
- constructor(private readonly deps:{store:Store;gateway:ZaloGateway;config:Config;log?:SafeLog;isOnline?:()=>boolean}){}
+ constructor(private readonly deps:{store:Store;gateway:ZaloGateway;config:Config;log?:SafeLog;isOnline?:()=>boolean;groupTick?:(signal:AbortSignal)=>Promise<void>}){}
  private log(event:string,fields:Record<string,string|number|boolean>={}):void {this.deps.log?.(event,fields);}
  start():void {
   if(this.started || this.stopped) return;
@@ -45,6 +47,7 @@ export class Scheduler {
   const {store,config}=this.deps;
   const now=Date.now();
   for(const transition of store.jobs.sweep(now,config.accountKey)) this.log('job_transition',{jobId:transition.id,status:transition.status,runAt:transition.runAt});
+  if(this.deps.groupTick)await this.deps.groupTick(this.actionAbort.signal);
   store.jobs.enqueueMorning({accountKey:config.accountKey,now,reportTime:config.notesReportTime,catchupUntil:config.notesCatchupUntil});
   for(let processed=0;processed<config.sendRpm && !this.stopped;processed++) {
    if(this.deps.isOnline && !this.deps.isOnline()) return;
@@ -66,7 +69,7 @@ export class Scheduler {
   try {
    const text=store.jobs.deliveryText(job);
    if(!text || !store.jobs.canSend(job.id,token,Date.now())) outcome={status:'rejected',code:'invalid_job_or_target'};
-   else outcome=await gateway.sendText({...job.context,canSend:()=>!this.stopped && !this.detached && (!this.deps.isOnline || this.deps.isOnline()) && store.jobs.canSend(job.id,token,Date.now()) && store.jobs.deliveryText(job)===text},text);
+   else {const target={...job.context,canSend:()=>!this.stopped && !this.detached && (!this.deps.isOnline || this.deps.isOnline()) && store.jobs.canSend(job.id,token,Date.now()) && store.jobs.deliveryText(job)===text};outcome=gateway.sendNotification?await gateway.sendNotification(target,buildOperationalNotification(text)):await gateway.sendText(target,text);}
   } catch {outcome={status:'unknown',code:'send_or_prepare_failed'};}
   finally {clearInterval(heartbeat);this.heartbeats.delete(heartbeat);}
   if(this.detached) return;
@@ -80,7 +83,7 @@ export class Scheduler {
  }
  stop():Promise<void> {return this.stopTask ??= this.shutdown();}
  private async shutdown():Promise<void> {
-  this.stopped=true;
+  this.stopped=true;this.actionAbort.abort();
   clearInterval(this.timer);
   for(const heartbeat of this.heartbeats) clearInterval(heartbeat);
   this.heartbeats.clear();

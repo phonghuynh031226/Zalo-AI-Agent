@@ -1,3 +1,7 @@
+import {ChatZaloActions} from './conversation/zalo-actions.js';
+import {isGroupCommand,phoneIntent} from './conversation/group-command.js';
+import {parseGroupJoin, type JoinIntent} from './zalo/group-link.js';
+import {ChatGroupJoin} from './conversation/group-join.js';
 import type { Config } from './config.js';
 import { Store, LimitError } from './db/store.js';
 import { ProviderError, withDeadline } from './ai/gemini.js';
@@ -8,8 +12,9 @@ import { ToolRegistry } from './tools/registry.js';
 import { currentTimeContext, formatVietnam } from './scheduler/time.js';
 import { reminderEvidence, REMINDER_CLARIFICATION } from './scheduler/reminder.js';
 import type { AiInput, AiProvider, NormalizedMessage, SafeLog, TurnContext, ZaloGateway } from './types.js';
+import {buildOperationalNotification} from './zalo/notification.js';
 
-type LocalIntent = { kind: 'save'; content: string } | { kind: 'list' | 'help' | 'reminder-list' | 'reminder-help' } | { kind: 'delete' | 'read' | 'reminder-cancel'; id: string };
+type LocalIntent = {kind:'zalo-action';text:string} | {kind:'group-join';intent:JoinIntent} | { kind: 'save'; content: string } | { kind: 'list' | 'help' | 'reminder-list' | 'reminder-help' } | { kind: 'delete' | 'read' | 'reminder-cancel'; id: string } | { kind: 'done-number' | 'delete-number'; number: number };
 type Answer = { text: string; kind: 'ai' | 'local' | 'fallback' };
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 function parseLocalIntent(text: string): LocalIntent | null {
@@ -17,9 +22,13 @@ function parseLocalIntent(text: string): LocalIntent | null {
   const cancel = new RegExp(`^/huy-lich\\s+(${uuid})$`, 'iu').exec(text);
   if (cancel) return { kind: 'reminder-cancel', id: cancel[1]!.toLowerCase() };
   if (/^\/(?:lich|huy-lich)(?:\s|$)/iu.test(text)) return { kind: 'reminder-help' };
+  const doneNum = /^(?:(?:ghi\s*chú|ghi\s*chu)\s*(?:số\s*)?(\d+)\s*(?:làm\s*xong|lam\s*xong|đã\s*xong|da\s*xong|xong|hoàn\s*thành|hoan\s*thanh)|(?:làm\s*xong|lam\s*xong|đã\s*xong|da\s*xong|xong|hoàn\s*thành|hoan\s*thanh)\s*(?:ghi\s*chú|ghi\s*chu)\s*(?:số\s*)?(\d+)|\/xong\s+(\d+))\s*[.!?]?$/iu.exec(text);
+  if (doneNum) return { kind: 'done-number', number: Number(doneNum[1] ?? doneNum[2] ?? doneNum[3]) };
+  const delNum = /^(?:xóa|xoa)\s*(?:ghi\s*chú|ghi\s*chu)\s*(?:số\s*)?(\d+)\s*[.!?]?$/iu.exec(text);
+  if (delNum) return { kind: 'delete-number', number: Number(delNum[1]) };
   const save = /^(?:(?:hãy\s+)?lưu(?:\s+giúp tôi)?\s+ghi chú(?:\s+giúp tôi)?|ghi chú|\/luu-ghi-chu)\s*[:：]\s*([\s\S]*)$/iu.exec(text);
   if (save) return { kind: 'save', content: save[1]!.trim() };
-  if (/^(?:xem ghi chú(?: của tôi)?|danh sách ghi chú|\/ghi-chu)\s*[.!?]?$/iu.test(text)) return { kind: 'list' };
+  if (/^(?:xem ghi chú(?: của tôi)?|ghi chú của tôi|danh sách ghi chú|\/ghi-chu)\s*[.!?]?$/iu.test(text)) return { kind: 'list' };
   const remove = new RegExp(`^(?:/xoa-ghi-chu|xóa ghi chú)\\s+(${uuid})$`, 'iu').exec(text);
   if (remove) return { kind: 'delete', id: remove[1]!.toLowerCase() };
   const read = new RegExp(`^/ghi-chu\\s+(${uuid})$`, 'iu').exec(text);
@@ -43,6 +52,8 @@ function fallback(code: string): string {
 
 export class Orchestrator {
   private readonly store: Store;
+  private readonly groupJoin:ChatGroupJoin;
+  private readonly zaloActions:ChatZaloActions;
   private readonly tools: ToolRegistry;
   private readonly queues = new Map<string, Promise<void>>();
   private readonly depths = new Map<string, number>();
@@ -53,6 +64,8 @@ export class Orchestrator {
   private lastDropLog = 0;
   constructor(private readonly dependencies: { store: Store; provider: AiProvider; gateway: ZaloGateway; config: Config; log?: SafeLog }) {
     this.store = dependencies.store;
+    this.zaloActions=new ChatZaloActions(this.store,dependencies.gateway,dependencies.config,dependencies.provider,dependencies.log);
+    this.groupJoin=new ChatGroupJoin(this.store,dependencies.gateway,dependencies.config,dependencies.log);
     this.tools = new ToolRegistry(this.store, { maxPending: dependencies.config.reminderMaxPending, graceMs: dependencies.config.reminderGraceMs });
   }
   private log(event: string, fields?: Record<string, string | number | boolean>): void { this.dependencies.log?.(event, fields); }
@@ -67,9 +80,11 @@ export class Orchestrator {
     const depth = this.depths.get(auth.customerId) ?? 0;
     if (depth >= 10 || this.total >= 100) { this.log('queue_full'); return; }
     const text = message.text.normalize('NFC').trim();
-    const local = parseLocalIntent(text);
+    const join=parseGroupJoin(text);
+    const localAction=phoneIntent(text)!==null||isGroupCommand(text)||/^(?:\/nhom|nhóm của tôi|xem nhóm|danh sách nhóm(?: đang có)?|nhóm\s+\d+\s+(?:tên gì|là gì|yên gì))$/iu.test(text)||((!join||join.kind==='cancel')&&Boolean(this.store.zaloActions.draft(auth)));
+    const local:LocalIntent|null=localAction?{kind:'zalo-action',text}:join?{kind:'group-join',intent:join}:parseLocalIntent(text);
     // Reminder commands contain only a parsed UUID or local help text; digit-heavy UUIDs are not secrets.
-    const sensitive = !local?.kind.startsWith('reminder-') && inspectSensitive(text) !== null;
+    const sensitive = !local?.kind.startsWith('reminder-') && inspectSensitive(local?.kind==='zalo-action'&&phoneIntent(text)!==null?'':local?.kind==='group-join'?text.replace(/https?:\/\/\S+/giu,''):text) !== null;
     const normalized = { ...message, text: redactForAi(text, [message.senderUid, message.threadId]) };
     const context = this.store.claim(auth, normalized, !local && !sensitive && [...text].length <= 4000);
     if (!context) return;
@@ -105,13 +120,13 @@ export class Orchestrator {
       const code = safeCode(error);
       this.log('ai_failed', { messageId: context.inboundId, code, ...(error instanceof ProviderError ? error.diagnostics : {}) });
       this.store.setInboundState(context, error instanceof LimitError ? 'rate_limited' : 'failed');
-      answer = { text: fallback(code), kind: 'fallback' };
+      answer = { text: local?.kind==='group-join'||local?.kind==='zalo-action'?'Kết quả thao tác Zalo chưa rõ. Anh/chị kiểm tra Zalo; bot không tự gửi lại.':fallback(code), kind: 'fallback' };
     }
     if (!this.store.isActive(context)) { this.store.setInboundState(context, 'failed'); return; }
     if (answer.kind !== 'ai') this.store.excludeFromContext(context);
     const text = [...answer.text].slice(0, answer.kind === 'ai' ? 1500 : 3000).join('');
     const id = this.store.prepareReply(context, text, answer.kind);
-    await this.deliver(id, context, text);
+    await this.deliver(id, context, text, answer.kind==='local');
     this.store.prune(this.dependencies.config.historyMessages, Date.now());
   }
   private check(context: TurnContext, signal: AbortSignal): void {
@@ -122,14 +137,29 @@ export class Orchestrator {
   private async answer(context: TurnContext, message: NormalizedMessage, local: LocalIntent | null, signal: AbortSignal): Promise<Answer> {
     this.check(context, signal);
     if (local) {
+      if (context.role === 'store_manager' && local.kind === 'zalo-action' && phoneIntent(local.text) !== null) {
+        return { text: 'Tài khoản chủ cửa hàng được dùng các chức năng nhóm và vận hành, nhưng không được gửi lời mời kết bạn.', kind: 'local' };
+      }
+      if(local.kind==='zalo-action')return{text:await this.zaloActions.handle(context,local.text,signal,message.receivedAt),kind:'local'};
+      if(local.kind==='group-join'){if(local.intent.kind==='link')this.store.zaloActions.clear(context);return{text:await this.groupJoin.handle(context,local.intent,signal),kind:'local'};}
       if (local.kind === 'reminder-help') return { text: 'Dùng /lich để xem lịch đang chờ; /huy-lich <UUID> để hủy lịch chưa gửi.', kind: 'local' };
-      if (local.kind === 'reminder-cancel') return { text: this.store.jobs.cancelReminder(context, local.id) ? 'Đã hủy lịch nhắc.' : 'Không tìm thấy lịch đang chờ có thể hủy với mã này.', kind: 'local' };
+      if (local.kind === 'reminder-cancel') return { text: (this.store.jobs.cancelReminder(context, local.id)||this.store.zaloActions.cancel(context,local.id)) ? 'Đã hủy lịch nhắc.' : 'Không tìm thấy lịch đang chờ có thể hủy với mã này.', kind: 'local' };
       if (local.kind === 'reminder-list') {
         const rows = this.store.jobs.listReminders(context, this.dependencies.config.reminderMaxPending);
+        const groupSchedules=this.zaloActions.list(context);
+        if(groupSchedules)return{text:groupSchedules+(rows.length?'\nLịch nhắc riêng: '+rows.map(r=>formatVietnam(r.runAt)+' — '+r.id).join('\n'):''),kind:'local'};
         const shown = rows.slice(0, 5);
         return { text: shown.length ? `Lịch nhắc đang chờ:\n${shown.map((row, index) => `${index + 1}. ${[...(row.content ?? '')].slice(0, 180).join('')}\n${formatVietnam(row.runAt)}\nMã: ${row.id}`).join('\n')}${rows.length > shown.length ? `\nCòn ${rows.length - shown.length} lịch khác.` : ''}\nHủy: /huy-lich <UUID>` : 'Anh/chị chưa có lịch nhắc đang chờ.', kind: 'local' };
       }
-      if (local.kind === 'help') return { text: 'Ghi chú được xử lý local, không gửi lên Gemini. Dùng: Lưu ghi chú: <nội dung>; Xem ghi chú của tôi; /ghi-chu <mã>; /xoa-ghi-chu <mã>.', kind: 'local' };
+      if (local.kind === 'help') return { text: 'Em có thể giúp anh/chị quản lý ghi chú và nhắc lại vào 6:00 sáng mỗi ngày khi chưa làm xong:\n• Lưu mới: "ghi chú: ăn sáng"\n• Xem danh sách: "xem ghi chú"\n• Đánh dấu xong: "ghi chú 1 làm xong"\n• Xóa: "xóa ghi chú 1"', kind: 'local' };
+      if (local.kind === 'done-number') {
+        const done = this.store.completeNoteByNumber(context, local.number);
+        return { text: done ? `Đã đánh dấu hoàn thành ghi chú #${local.number}: "${done.content}".` : `Không tìm thấy ghi chú số ${local.number}. Anh/chị nhắn "xem ghi chú" để kiểm tra lại thứ tự nhé!`, kind: 'local' };
+      }
+      if (local.kind === 'delete-number') {
+        const deleted = this.store.deleteNoteByNumber(context, local.number);
+        return { text: deleted ? `Đã xóa ghi chú #${local.number}: "${deleted.content}".` : `Không tìm thấy ghi chú số ${local.number}. Anh/chị nhắn "xem ghi chú" để kiểm tra lại nhé!`, kind: 'local' };
+      }
       if (local.kind === 'delete') return { text: this.store.deleteNoteAsOwner(context, local.id) ? 'Đã xóa ghi chú.' : 'Không tìm thấy ghi chú của anh/chị với mã này.', kind: 'local' };
       if (local.kind === 'read') return { text: this.store.getNote(context, local.id)?.content ?? 'Không tìm thấy ghi chú của anh/chị với mã này.', kind: 'local' };
       const result = await this.tools.execute(context, local.kind === 'save' ? { name: 'save_note', args: { content: local.content } } : { name: 'list_notes', args: {} }, local.kind === 'save' ? { saveContent: local.content } : {});
@@ -189,14 +219,18 @@ export class Orchestrator {
     if (response.kind === 'output_limit') return { text: 'AI đã chạm giới hạn tạo câu trả lời. Anh/chị vui lòng rút gọn yêu cầu hoặc báo quản trị điều chỉnh hạn mức token.', kind: 'fallback' };
     if (response.kind === 'empty') return { text: 'Tôi chưa tạo được câu trả lời phù hợp. Anh/chị vui lòng diễn đạt lại.', kind: 'fallback' };
     if (response.kind === 'blocked') return { text: 'Tôi chưa thể xử lý nội dung này. Anh/chị vui lòng diễn đạt lại yêu cầu trong phạm vi trợ lý.', kind: 'fallback' };
+    if(/(?:đã|sẽ)[\s\S]{0,45}(?:gửi[\s\S]{0,12}nhóm|nhắn[\s\S]{0,12}nhóm|kết bạn|vào nhóm|tag)/iu.test(response.text))return{text:'Chưa có thao tác Zalo được thực hiện. Dùng lệnh rõ ràng như “nhắn ngay nhóm 1: kiểm hàng” hoặc gửi riêng link/số điện thoại.',kind:'local'};
     if (inspectSensitive(response.text)) return { text: 'Tôi không thể hiển thị nội dung có thông tin nhạy cảm. Anh/chị vui lòng diễn đạt lại.', kind: 'fallback' };
     if (/(?:đã|sẽ)[\s\S]{0,35}(?:nhắc|hẹn|lịch)|(?:lịch|lời nhắc)[\s\S]{0,35}(?:đã|thành công)/iu.test(response.text)) return { text: REMINDER_CLARIFICATION, kind: 'ai' };
     return { text: redactForAi(response.text, [context.senderUid, context.threadId]), kind: 'ai' };
   }
-  private async deliver(id: string, context: TurnContext, text: string): Promise<void> {
+  private async deliver(id: string, context: TurnContext, text: string, operational=false): Promise<void> {
     if (!this.store.markSending(id, context)) return;
     try {
-      const result = await this.dependencies.gateway.sendText({ ...context, canSend: () => this.accepting && this.store.isActive(context) }, text);
+      const target={ ...context, canSend: () => this.accepting && this.store.isActive(context) };
+      const result = operational&&this.dependencies.gateway.sendNotification
+        ? await this.dependencies.gateway.sendNotification(target,buildOperationalNotification(text))
+        : await this.dependencies.gateway.sendText(target,text);
       this.store.finishDelivery(id, result.status === 'confirmed' ? 'sent' : result.status === 'unknown' ? 'unknown' : 'failed', result.status === 'confirmed' ? result.remoteMessageId : undefined);
       if (result.status === 'unknown') this.log('delivery_unknown', { replyId: id, code: result.code });
     } catch {
@@ -210,6 +244,7 @@ export class Orchestrator {
     if (unknown) this.log('recovery_unknown', { unknownCount: unknown });
     for (const reply of this.store.pendingReplies()) await this.deliver(reply.id, reply.context, reply.content);
   }
+  async tickGroups(signal:AbortSignal):Promise<void>{if(this.accepting)await this.zaloActions.tick(signal);}
   async stop(): Promise<void> {
     this.accepting = false;
     await Promise.allSettled(this.queues.values());

@@ -133,6 +133,15 @@ describe('SQLite tenant, idempotency và retention', () => {
       expect(store.authorize(message())).toBeNull();
     } finally { inspect.close(); }
   });
+  it('store_manager được authorize nhưng không thay thế owner', () => {
+    const store = setup();
+    store.addStoreManager('a', 'manager-a', 'default');
+    const auth = store.authorize(message('manager-a'));
+    expect(auth).toMatchObject({ customerId: 'a', role: 'store_manager' });
+    expect(store.authorize(message('owner-a'))).toMatchObject({ role: 'owner' });
+    store.removeStoreManager('default', 'manager-a');
+    expect(store.authorize(message('manager-a'))).toBeNull();
+  });
   it('migration v1→v2 rollback nguyên trạng nếu DB cũ có hai owner', () => {
     const dir = mkdtempSync(join(tmpdir(), 'zalo-migrate-')); directories.push(dir);
     const file = join(dir, 'test.db');

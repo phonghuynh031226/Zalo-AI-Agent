@@ -14,21 +14,24 @@ export async function observeSession(api: API, io: PocIO, signal: AbortSignal, f
       api.listener.removeListener('closed', closed);
       api.listener.removeListener('friend_event', friend);
       // Keep the error handler until process cleanup, including socket's asynchronous close.
-      try { api.listener.stop(); } catch { /* No raw cleanup exception. */ }
+      try { api.listener.stop(); } catch (raw) {
+        const fields=safeError(raw,'cleanup');io.emit('cleanup_failed',fields);
+        error??=new PocError('local_error',fields);
+      }
       if (error) reject(error); else resolve();
     };
     const interrupt = () => finish(new PocError('interrupted'));
     const connected = () => { if (!settled) io.emit('listener_connected',{elapsedMs:Date.now()-began,state:'online'}); };
     const disconnected = (code: number) => {
       if (settled) return;
-      io.emit('listener_disconnected',{closeCode:Number.isInteger(code) && code >= 0 && code <= 65535 ? code : -1,elapsedMs:Date.now()-began,state:code === 3000 || code === 3003 ? 'conflict' : 'offline',reconnect:false});
+      io.emit('listener_disconnected',{stage:'observe',closeCode:Number.isInteger(code) && code >= 0 && code <= 65535 ? code : -1,elapsedMs:Date.now()-began,state:code === 3000 || code === 3003 ? 'conflict' : 'offline',reconnect:false});
       finish(code === 3000 || code === 3003 ? new PocError('platform_stop') : undefined);
     };
     const closed = (code: number) => { if (!settled) disconnected(code); };
     const error = (raw: unknown) => {
       if (settled) return;
-      const safe=safeError(raw); io.emit('listener_error',safe);
-      finish(new PocError(safe.code === 'platform_stop' ? 'platform_stop' : 'sdk_error'));
+      const safe=safeError(raw,'observe'); io.emit('listener_error',safe);
+      finish(new PocError(safe.code === 'platform_stop' ? 'platform_stop' : 'sdk_error',safe));
     };
     const friend = (event: FriendEvent) => {
       // Runtime narrowing avoids reflecting untrusted event fields/keys.

@@ -53,14 +53,17 @@ export class ToolRegistry {
         if (args.content !== source && args.content !== redactForAi(source, [context.senderUid, context.threadId])) throw new Error('note_mismatch');
         schemas.save_note.parse({ content: source });
         const note = this.store.saveNote(context, source, false);
-        return { text: `Đã lưu ghi chú. Mã: ${note.id}`, contextEligible: false };
+        const all = await this.store.listNotes(context, 100);
+        const idx = all.findIndex((n) => n.id === note.id);
+        const numText = idx >= 0 ? ` #${idx + 1}` : '';
+        return { text: `Đã lưu ghi chú${numText}: "${note.content}". Em sẽ nhắc lại vào 6:00 sáng mai nếu chưa đánh dấu xong ạ.`, contextEligible: false };
       }
       case 'list_notes': {
         const args = schemas.list_notes.parse(proposal.args);
-        const rows = await this.store.listNotes(context, args.limit ?? 5);
+        const rows = await this.store.listNotes(context, args.limit ?? 20);
         const text = rows.length
-          ? `Ghi chú của anh/chị (mới nhất trước):\n${rows.map((row, i) => `${i + 1}. ${[...row.content].slice(0, 180).join('')}${[...row.content].length > 180 ? '…' : ''}\nMã: ${row.id}`).join('\n')}\nXem đầy đủ: /ghi-chu <mã>\nXóa: /xoa-ghi-chu <mã>`
-          : 'Anh/chị chưa có ghi chú nào.';
+          ? `Ghi chú của anh/chị:\n${rows.map((row, i) => `${i + 1}. ${[...row.content].slice(0, 180).join('')}${[...row.content].length > 180 ? '…' : ''}`).join('\n')}\nNhắn "ghi chú <số> làm xong" khi hoàn thành hoặc "xóa ghi chú <số>" để xóa.`
+          : 'Anh/chị hiện chưa có ghi chú nào chưa xong ạ. Muốn lưu mới, anh/chị nhắn: "ghi chú: <nội dung>" nhé!';
         return { text, contextEligible: false };
       }
       default: throw new Error('unknown_tool');

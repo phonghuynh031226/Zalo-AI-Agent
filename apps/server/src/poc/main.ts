@@ -7,7 +7,7 @@ import { runPoc } from './runtime.js';
 import { STEPS } from './steps.js';
 import { PocError, safeError, type PocIO } from './safety.js';
 
-export const POC_HELP = `PoC Zalo độc lập — mỗi lần chỉ một bước, không retry, không Gemini/DB sản phẩm.
+export const POC_HELP = `PoC Zalo độc lập — mỗi lần chỉ một bước, không retry, không Gemini; unfriend chỉ đọc DB, UID chủ/binding yêu cầu xác nhận XOA CHU riêng cho PoC.
   pnpm poc <tên-bước>
 ${STEPS.map(step=>`  pnpm poc ${step}`).join('\n')}
 Dữ liệu đích chỉ nhập qua stdin ẩn, không thêm UID/số/link vào argv.
