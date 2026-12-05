@@ -48,6 +48,7 @@ export const jobs = sqliteTable('jobs', {
   status: text('status', { enum: ['scheduled','sending','sent','unknown','cancelled','missed','failed'] }).notNull(),
   attempts: integer('attempts').notNull().default(0), leaseToken: text('lease_token'), leaseUntil: integer('lease_until'),
   nextAttemptAt: integer('next_attempt_at').notNull(), idempotencyKey: text('idempotency_key').notNull().unique(),
+  repeatRule: text('repeat_rule'),
   createdAt: integer('created_at').notNull(), updatedAt: integer('updated_at').notNull(), finishedAt: integer('finished_at'),
 }, (t) => [index('jobs_due').on(t.status,t.nextAttemptAt)]);
 export const jobNotes = sqliteTable('job_notes', {

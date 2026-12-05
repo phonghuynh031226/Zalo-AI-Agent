@@ -37,7 +37,13 @@ export function phoneIntent(text:string):string|null{
 }
 export function isGroupCommand(text:string):boolean{
  const group=/(?:nhóm|nhom)\s*\d+/iu.exec(text);
- return Boolean(group&&/(?:nhắn|gửi|nhắc|báo|nhan|gui|nhac|bao)/iu.test(text.slice(0,group.index)))||/^tag\s+/iu.test(text);
+ if(group){
+  const before=text.slice(0,group.index);
+  const after=text.slice(group.index+group[0].length);
+  if(/(?:nhắn|gửi|nhắc|báo|hẹn|nhan|gui|nhac|bao|hen)/iu.test(before))return true;
+  if(/^\s*(?:nhắn|gửi|nhắc|báo|hẹn|tag|lúc|mỗi|ngày|sau|:)/iu.test(after))return true;
+ }
+ return /^tag\s+/iu.test(text);
 }
 function deliveryTime(prefix:string,now:number):{runAt:number|undefined;weekly?:WeeklySchedule}|null{
  const relative=/sau\s+(\d+)\s*(phút|giờ|ngày)/iu.exec(prefix);
@@ -74,7 +80,19 @@ export function parseGroupCommand(source:string,now:number):GroupCommand|string{
  const prefix=match?source.slice(0,match.index):'';
  let body=match?source.slice(match.index+match[0].length):source;
  body=body.replace(/^[\s,.:：-]+/u,'');
- const parsedTime=deliveryTime(prefix,now);
+ let parsedTime=deliveryTime(prefix,now);
+ if(parsedTime&&parsedTime.runAt===undefined){
+  const colonIdx=body.search(/[:：]/u);
+  if(colonIdx>0){
+   const candidateTime=body.slice(0,colonIdx);
+   const afterTime=deliveryTime(candidateTime,now);
+   if(afterTime===null)return'Anh/chị cho biết ngày và giờ gửi rõ ràng (giờ Việt Nam), ví dụ “8h ngày mai nhắn nhóm 1: kiểm hàng” hoặc “mỗi thứ 6 lúc 8:00 nhắn nhóm 1: gửi lịch”.';
+   if(afterTime.runAt!==undefined){
+    parsedTime=afterTime;
+    body=body.slice(colonIdx+1).replace(/^[\s,.:：-]+/u,'');
+   }
+  }
+ }
  if(parsedTime===null)return'Anh/chị cho biết ngày và giờ gửi rõ ràng (giờ Việt Nam), ví dụ “8h ngày mai nhắn nhóm 1: kiểm hàng” hoặc “mỗi thứ 6 lúc 8:00 nhắn nhóm 1: gửi lịch”.';
  const {runAt,weekly}=parsedTime;
  let names:string[]=[],tagAll=true;

@@ -155,3 +155,7 @@ CREATE UNIQUE INDEX one_active_owner_customer ON allowed_zalo_users(customer_id)
 PRAGMA foreign_keys=ON;
 PRAGMA user_version=6;
 `;
+export const MIGRATION_V7=`
+ALTER TABLE jobs ADD COLUMN repeat_rule TEXT;
+PRAGMA user_version=7;
+`;

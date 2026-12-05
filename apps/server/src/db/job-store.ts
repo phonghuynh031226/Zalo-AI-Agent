@@ -5,20 +5,20 @@ import { inspectSensitive } from '../privacy.js';
 import { AccessError, LimitError } from './store.js';
 export type JobKind = 'reminder' | 'reminder_missed_notice' | 'notes_digest' | 'startup_notice';
 export type JobStatus = 'scheduled' | 'sending' | 'sent' | 'unknown' | 'cancelled' | 'missed' | 'failed';
-export type Job = { id: string; kind: JobKind; context: AuthContext; content: string | null; runAt: number; deadlineAt: number; status: JobStatus; attempts: number; leaseToken: string | null; leaseUntil: number | null };
-type Row = {id:string;kind:JobKind;customer_id:string;allowed_user_id:string;bot_account_key:string;sender_uid:string;thread_id:string;content:string|null;run_at:number;deadline_at:number;status:JobStatus;attempts:number;lease_token:string|null;lease_until:number|null;role?:'owner'|'store_manager'|'employee'};
+export type Job = { id: string; kind: JobKind; context: AuthContext; content: string | null; runAt: number; deadlineAt: number; status: JobStatus; attempts: number; leaseToken: string | null; leaseUntil: number | null; repeatRule: string | null };
+type Row = {id:string;kind:JobKind;customer_id:string;allowed_user_id:string;bot_account_key:string;sender_uid:string;thread_id:string;content:string|null;run_at:number;deadline_at:number;status:JobStatus;attempts:number;lease_token:string|null;lease_until:number|null;repeat_rule?:string|null;role?:'owner'|'store_manager'|'employee'};
 type LinkedNote = {id:string;content:string;created_at:number;content_hash:string};
 const DAY=86400000, OFFSET=25200000;
 export class JobStore {
   constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work:()=>T)=>T, private readonly active:(context:AuthContext)=>boolean) {}
   private auth(context:AuthContext):void { if(!this.active(context)) throw new AccessError(); }
-  private map(row:Row):Job { return {id:row.id,kind:row.kind,context:{customerId:row.customer_id,allowedUserId:row.allowed_user_id,accountKey:row.bot_account_key,senderUid:row.sender_uid,threadId:row.thread_id,role:row.role==='store_manager'?'store_manager':'owner'},content:row.content,runAt:row.run_at,deadlineAt:row.deadline_at,status:row.status,attempts:row.attempts,leaseToken:row.lease_token,leaseUntil:row.lease_until}; }
+  private map(row:Row):Job { return {id:row.id,kind:row.kind,context:{customerId:row.customer_id,allowedUserId:row.allowed_user_id,accountKey:row.bot_account_key,senderUid:row.sender_uid,threadId:row.thread_id,role:row.role==='store_manager'?'store_manager':'owner'},content:row.content,runAt:row.run_at,deadlineAt:row.deadline_at,status:row.status,attempts:row.attempts,leaseToken:row.lease_token,leaseUntil:row.lease_until,repeatRule:row.repeat_rule??null}; }
   get(id:string):Job|undefined { const r=this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id) as Row|undefined; return r?this.map(r):undefined; }
-  private insert(context:AuthContext,kind:JobKind,content:string|null,runAt:number,deadlineAt:number,key:string,now:number):Job {
-    this.db.prepare(`INSERT INTO jobs (id,customer_id,allowed_user_id,bot_account_key,sender_uid,thread_id,kind,content,run_at,deadline_at,status,next_attempt_at,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'scheduled',?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`).run(randomUUID(),context.customerId,context.allowedUserId,context.accountKey,context.senderUid,context.threadId,kind,content,runAt,deadlineAt,runAt,key,now,now);
+  private insert(context:AuthContext,kind:JobKind,content:string|null,runAt:number,deadlineAt:number,key:string,now:number,repeatRule:string|null=null):Job {
+    this.db.prepare(`INSERT INTO jobs (id,customer_id,allowed_user_id,bot_account_key,sender_uid,thread_id,kind,content,run_at,deadline_at,status,next_attempt_at,idempotency_key,repeat_rule,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'scheduled',?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING`).run(randomUUID(),context.customerId,context.allowedUserId,context.accountKey,context.senderUid,context.threadId,kind,content,runAt,deadlineAt,runAt,key,repeatRule,now,now);
     return this.map(this.db.prepare('SELECT * FROM jobs WHERE idempotency_key=?').get(key) as Row);
   }
-  createReminder(context:TurnContext,text:string,runAt:number,options:{maxPending:number;graceMs:number},now=Date.now()):Job { return this.transaction(()=>{
+  createReminder(context:TurnContext,text:string,runAt:number,options:{maxPending:number;graceMs:number;repeatDaily?:boolean},now=Date.now()):Job { return this.transaction(()=>{
     this.auth(context);
     if(!text.trim() || [...text].length>1000 || inspectSensitive(text)) throw new Error('invalid_reminder_text');
     if(!Number.isSafeInteger(runAt)||runAt<=now||runAt>now+365*DAY||!Number.isSafeInteger(options.graceMs)||options.graceMs<0||!Number.isInteger(options.maxPending)||options.maxPending<1) throw new Error('invalid_reminder_time');
@@ -29,7 +29,7 @@ export class JobStore {
     if(old) {if(old.content!==text||old.run_at!==runAt) throw new Error('reminder_conflict'); return this.map(old);}
     const count=this.db.prepare("SELECT count(*) AS n FROM jobs WHERE customer_id=? AND kind='reminder' AND status IN ('scheduled','sending')").get(context.customerId) as {n:number};
     if(count.n>=options.maxPending) throw new LimitError();
-    return this.insert(context,'reminder',text,runAt,runAt+options.graceMs,key,now);
+    return this.insert(context,'reminder',text,runAt,runAt+options.graceMs,key,now,options.repeatDaily?'daily':null);
   }); }
   listReminders(context:AuthContext,limit=100):Job[] {this.auth(context);return (this.db.prepare("SELECT * FROM jobs WHERE customer_id=? AND allowed_user_id=? AND bot_account_key=? AND sender_uid=? AND thread_id=? AND kind='reminder' AND status IN ('scheduled','sending') ORDER BY run_at,id LIMIT ?").all(context.customerId,context.allowedUserId,context.accountKey,context.senderUid,context.threadId,Math.max(1,Math.min(100,limit))) as Row[]).map(r=>this.map(r));}
   cancelReminder(context:AuthContext,id:string):boolean {return this.transaction(()=>{this.auth(context);return Boolean(this.db.prepare("UPDATE jobs SET status='cancelled',finished_at=?,updated_at=? WHERE id=? AND customer_id=? AND allowed_user_id=? AND bot_account_key=? AND sender_uid=? AND thread_id=? AND kind='reminder' AND status='scheduled'").run(Date.now(),Date.now(),id,context.customerId,context.allowedUserId,context.accountKey,context.senderUid,context.threadId).changes);});}
@@ -37,6 +37,12 @@ export class JobStore {
   private terminal(job:Job,status:JobStatus,now:number):void {
     this.db.prepare('UPDATE jobs SET status=?,lease_token=NULL,lease_until=NULL,updated_at=?,finished_at=? WHERE id=?').run(status,now,now,job.id);
     if(status==='missed'&&job.kind==='reminder'&&this.active(job.context)) this.insert(job.context,'reminder_missed_notice',`Lịch ${job.id} đã quá hạn nên chưa được gửi.`,now,now+15*60000,`missed:${job.id}`,now);
+    if((status==='sent'||status==='missed')&&job.kind==='reminder'&&job.repeatRule==='daily'&&job.content&&this.active(job.context)){
+      const grace=Math.max(60000,job.deadlineAt-job.runAt);
+      let nextRunAt=job.runAt+DAY;
+      while(nextRunAt<=now)nextRunAt+=DAY;
+      this.insert(job.context,'reminder',job.content,nextRunAt,nextRunAt+grace,`daily:${job.id}:${nextRunAt}`,now,'daily');
+    }
   }
   private sweepInternal(now:number,accountKey?:string):Array<{id:string;status:JobStatus;runAt:number}> { const changed:Array<{id:string;status:JobStatus;runAt:number}>=[];
     const rows=this.db.prepare("SELECT * FROM jobs WHERE status IN ('scheduled','sending') AND (? IS NULL OR bot_account_key=?)").all(accountKey??null,accountKey??null) as Row[];

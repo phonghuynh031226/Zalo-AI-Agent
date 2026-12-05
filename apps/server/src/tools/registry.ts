@@ -3,14 +3,20 @@ import { Store } from '../db/store.js';
 import { inspectSensitive, redactForAi } from '../privacy.js';
 import type { ToolDeclaration, ToolProposal, TurnContext } from '../types.js';
 import type { ReminderEvidence } from '../scheduler/reminder.js';
-import { REMINDER_CLARIFICATION } from '../scheduler/reminder.js';
+import { normalizeReminderText, REMINDER_CLARIFICATION } from '../scheduler/reminder.js';
 import { formatVietnam } from '../scheduler/time.js';
 
 const schemas = {
   get_current_time: z.object({}).strict(),
   save_note: z.object({ content: z.string().trim().min(1).max(2000) }).strict(),
   list_notes: z.object({ limit: z.number().int().min(1).max(20).optional() }).strict(),
-  create_reminder: z.object({ text: z.string().trim().refine((value) => [...value].length >= 1 && [...value].length <= 1000), run_at: z.iso.datetime({ offset: true }) }).strict(),
+  create_reminder: z
+    .object({
+      text: z.string().trim().refine((value) => [...value].length >= 1 && [...value].length <= 1000),
+      run_at: z.iso.datetime({ offset: true }),
+      repeat_daily: z.boolean().optional(),
+    })
+    .strict(),
 };
 export type NoteIntent = { saveContent?: string; reminder?: ReminderEvidence };
 export type ToolResult = { text: string; contextEligible: boolean };
@@ -21,7 +27,8 @@ export class ToolRegistry {
       get_current_time: 'Đọc giờ hiện tại ở Việt Nam. Không tạo lịch hẹn.',
       save_note: 'Chỉ đề xuất khi chủ yêu cầu rõ ràng lưu nội dung trong tin hiện tại. Không nhận thông tin xác thực/OTP/thẻ/giấy tờ.',
       list_notes: 'Đề xuất hiển thị ghi chú của chủ hiện tại. Backend hiển thị trực tiếp, AI không nhận nội dung ghi chú.',
-      create_reminder: 'Nhắc riêng một lần. Chỉ khi chủ chỉ rõ nội dung và ngày/giờ hoặc độ lệch thời gian; thiếu ngày/buổi phải hỏi lại. run_at ISO8601 có offset. Không nhận recipient/timezone.',
+      create_reminder:
+        'Tạo lịch nhắc riêng (một lần hoặc lặp lại hằng ngày). Hỗ trợ mọi cách diễn đạt tự nhiên (thời gian trước hay sau đều được). Nếu là lặp lại hằng ngày ("hằng ngày", "mỗi ngày"), đặt repeat_daily=true và run_at là lần nhắc gần nhất sắp tới theo giờ Việt Nam (+07:00).',
     };
     return (Object.keys(schemas) as Array<keyof typeof schemas>).map((name) => ({
       name, description: descriptions[name], parametersJsonSchema: z.toJSONSchema(schemas[name], { target: 'draft-7' }),
@@ -34,13 +41,32 @@ export class ToolRegistry {
         const args = schemas.create_reminder.parse(proposal.args);
         const evidence = intent.reminder;
         const runAt = Date.parse(args.run_at);
-        if (!evidence || evidence.runAt !== runAt || evidence.text !== args.text.normalize('NFC').trim() || inspectSensitive(args.text) || inspectSensitive(evidence.source)) {
+        if (
+          !evidence ||
+          Math.abs(evidence.runAt - runAt) > 60_000 ||
+          normalizeReminderText(evidence.text) !== normalizeReminderText(args.text) ||
+          inspectSensitive(args.text) ||
+          inspectSensitive(evidence.source)
+        ) {
           return { text: REMINDER_CLARIFICATION, contextEligible: true };
         }
         const now = Date.now();
-        if (runAt <= now || runAt > now + 365 * 86_400_000) return { text: 'Thời gian nhắc phải ở tương lai và trong vòng 365 ngày. Anh/chị vui lòng chọn lại ngày giờ.', contextEligible: true };
-        const job = this.store.jobs.createReminder(context, evidence.text, runAt, this.reminderOptions, now);
-        return { text: `Đã tạo lịch nhắc: ${evidence.text}\nVào ${formatVietnam(job.runAt)} (Asia/Ho_Chi_Minh).\nMã: ${job.id}`, contextEligible: false };
+        if (evidence.runAt <= now || evidence.runAt > now + 365 * 86_400_000) {
+          return { text: 'Thời gian nhắc phải ở tương lai và trong vòng 365 ngày. Anh/chị vui lòng chọn lại ngày giờ.', contextEligible: true };
+        }
+        const repeatDaily = Boolean(args.repeat_daily || evidence.daily);
+        const job = this.store.jobs.createReminder(
+          context,
+          evidence.text,
+          evidence.runAt,
+          { ...this.reminderOptions, repeatDaily },
+          now,
+        );
+        const repeatLabel = repeatDaily ? ' (Lặp lại hằng ngày)' : '';
+        return {
+          text: `Đã tạo lịch nhắc${repeatLabel}: ${evidence.text}\nVào ${formatVietnam(job.runAt)} (Asia/Ho_Chi_Minh).\nMã: ${job.id}`,
+          contextEligible: false,
+        };
       }
       case 'get_current_time': {
         schemas.get_current_time.parse(proposal.args);

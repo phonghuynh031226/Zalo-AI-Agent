@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { reminderEvidence } from '../src/scheduler/reminder.js';
+import { normalizeReminderText, reminderEvidence } from '../src/scheduler/reminder.js';
 
 const anchor = Date.parse('2026-11-26T10:00:00+07:00');
 describe('reminder time evidence', () => {
@@ -46,5 +46,25 @@ describe('reminder time evidence', () => {
   it('never reanchors an inherited relative delay to a later clarification turn', () => {
     const history = [{ role: 'user' as const, text: 'Nhắc tôi sau 20 phút' }, { role: 'model' as const, text: 'Anh/chị vui lòng ghi rõ nội dung?' }];
     expect(reminderEvidence('gọi bếp', history, anchor)).toBeUndefined();
+  });
+  it('supports natural word order (time first, "Hẹn", "tui") and daily recurring reminders', () => {
+    expect(reminderEvidence('ngày mai 07:00 nhắc tui dậy', [], anchor)).toMatchObject({
+      runAt: Date.parse('2026-11-27T07:00:00+07:00'),
+      text: 'dậy',
+    });
+    expect(reminderEvidence('Hẹn 06:00 ngày mai nhắc tui dậy', [], anchor)).toMatchObject({
+      runAt: Date.parse('2026-11-27T06:00:00+07:00'),
+      text: 'dậy',
+    });
+    expect(reminderEvidence('sáng ngày mai 06:00 nhắc tui dậy', [], anchor)).toMatchObject({
+      runAt: Date.parse('2026-11-27T06:00:00+07:00'),
+      text: 'dậy',
+    });
+    expect(reminderEvidence('Hẹn 06:00 hằng ngày nhắc tui dậy', [], anchor)).toMatchObject({
+      runAt: Date.parse('2026-11-27T06:00:00+07:00'),
+      text: 'dậy',
+      daily: true,
+    });
+    expect(normalizeReminderText('nhắc tui dậy')).toBe('dậy');
   });
 });

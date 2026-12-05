@@ -5,7 +5,7 @@ import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { AuthContext, ChatMessage, NormalizedMessage, TurnContext, Usage } from '../types.js';
 import { messages } from './schema.js';
-import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6 } from './migration.js';
+import { MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7 } from './migration.js';
 
 import { ZaloActionStore } from './zalo-action-store.js';
 import { GroupJoinStore } from './group-join-store.js';
@@ -29,7 +29,7 @@ export class Store {
     this.connection = new DatabaseSync(filename);
     this.connection.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;');
     const version = this.connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version.user_version > 6) { this.connection.close(); throw new Error('Phiên bản DB mới hơn ứng dụng'); }
+    if (version.user_version > 7) { this.connection.close(); throw new Error('Phiên bản DB mới hơn ứng dụng'); }
     if (version.user_version === 0) {
       try { this.connection.exec(`BEGIN IMMEDIATE; ${MIGRATION_V1} COMMIT;`); }
       catch (error) { this.connection.exec('ROLLBACK;'); this.connection.close(); throw error; }
@@ -53,6 +53,10 @@ export class Store {
     if(version.user_version<=5){
       try{this.connection.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');this.connection.exec(MIGRATION_V6);this.connection.exec('COMMIT; PRAGMA foreign_keys=ON;');}
       catch(error){try{this.connection.exec('ROLLBACK; PRAGMA foreign_keys=ON;');}catch{/* preserve migration error */}this.connection.close();throw error;}
+    }
+    if(version.user_version<=6){
+      try{this.connection.exec(`BEGIN IMMEDIATE; ${MIGRATION_V7} COMMIT;`);}
+      catch(error){this.connection.exec('ROLLBACK;');this.connection.close();throw error;}
     }
     this.zaloActions=new ZaloActionStore(this.connection,(work)=>this.transaction(work),(context)=>this.isActive(context));
     this.groupJoins=new GroupJoinStore(this.connection,(work)=>this.transaction(work),(context)=>this.isActive(context));

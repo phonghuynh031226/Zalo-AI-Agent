@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseGroupCommand, nextWeeklyRunAt } from '../src/conversation/group-command.js';
+import { isGroupCommand, parseGroupCommand, nextWeeklyRunAt } from '../src/conversation/group-command.js';
 import { Store } from '../src/db/store.js';
 
 describe('Weekly group schedule, numbered notes & per-customer group isolation', () => {
@@ -24,6 +24,15 @@ describe('Weekly group schedule, numbered notes & per-customer group isolation',
 
       const following = nextWeeklyRunAt(parsed.weekly!, parsed.runAt!);
       expect(following).toBe(Date.parse('2026-12-11T08:00:00+07:00'));
+    }
+
+    expect(isGroupCommand('Hẹn nhóm 1 mỗi thứ 6 lúc 8:00: gửi lịch')).toBe(true);
+    const afterTime = parseGroupCommand('Nhắn nhóm 1 lúc 8h ngày mai: kiểm hàng', now);
+    expect(typeof afterTime).toBe('object');
+    if (typeof afterTime !== 'string') {
+      expect(afterTime.number).toBe(1);
+      expect(afterTime.text).toBe('kiểm hàng');
+      expect(afterTime.runAt).toBe(Date.parse('2026-11-30T08:00:00+07:00'));
     }
   });
 

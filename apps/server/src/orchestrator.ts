@@ -33,7 +33,7 @@ function parseLocalIntent(text: string): LocalIntent | null {
   if (remove) return { kind: 'delete', id: remove[1]!.toLowerCase() };
   const read = new RegExp(`^/ghi-chu\\s+(${uuid})$`, 'iu').exec(text);
   if (read) return { kind: 'read', id: read[1]!.toLowerCase() };
-  return /(?:ghi\s*chú|\/ghi-chu|\/luu-ghi-chu|\/xoa-ghi-chu)/iu.test(text) ? { kind: 'help' } : null;
+  return /^(?:\/?(?:ghi[\s-]*chú|luu-ghi-chu|xoa-ghi-chu)|(?:hướng dẫn|cách dùng|trợ giúp)\s+(?:ghi\s*chú|\/ghi-chu))\s*\??$/iu.test(text) ? { kind: 'help' } : null;
 }
 function safeCode(error: unknown): string {
   if (error instanceof ProviderError) return error.code;
@@ -124,7 +124,7 @@ export class Orchestrator {
     }
     if (!this.store.isActive(context)) { this.store.setInboundState(context, 'failed'); return; }
     if (answer.kind !== 'ai') this.store.excludeFromContext(context);
-    const text = [...answer.text].slice(0, answer.kind === 'ai' ? 1500 : 3000).join('');
+    const text = [...answer.text].slice(0, 3000).join('');
     const id = this.store.prepareReply(context, text, answer.kind);
     await this.deliver(id, context, text, answer.kind==='local');
     this.store.prune(this.dependencies.config.historyMessages, Date.now());
@@ -219,9 +219,9 @@ export class Orchestrator {
     if (response.kind === 'output_limit') return { text: 'AI đã chạm giới hạn tạo câu trả lời. Anh/chị vui lòng rút gọn yêu cầu hoặc báo quản trị điều chỉnh hạn mức token.', kind: 'fallback' };
     if (response.kind === 'empty') return { text: 'Tôi chưa tạo được câu trả lời phù hợp. Anh/chị vui lòng diễn đạt lại.', kind: 'fallback' };
     if (response.kind === 'blocked') return { text: 'Tôi chưa thể xử lý nội dung này. Anh/chị vui lòng diễn đạt lại yêu cầu trong phạm vi trợ lý.', kind: 'fallback' };
-    if(/(?:đã|sẽ)[\s\S]{0,45}(?:gửi[\s\S]{0,12}nhóm|nhắn[\s\S]{0,12}nhóm|kết bạn|vào nhóm|tag)/iu.test(response.text))return{text:'Chưa có thao tác Zalo được thực hiện. Dùng lệnh rõ ràng như “nhắn ngay nhóm 1: kiểm hàng” hoặc gửi riêng link/số điện thoại.',kind:'local'};
+    if (/^(?:em|tôi|mình|bot)?\s*(?:đã|vừa)\s+(?:gửi|nhắn|kết bạn|vào nhóm|tag)\s+(?:thành công|vào nhóm|tới|cho)\b/iu.test(response.text.trim())) return { text: 'Chưa có thao tác Zalo được thực hiện. Dùng lệnh rõ ràng như “nhắn ngay nhóm 1: kiểm hàng” hoặc gửi riêng link/số điện thoại.', kind: 'local' };
     if (inspectSensitive(response.text)) return { text: 'Tôi không thể hiển thị nội dung có thông tin nhạy cảm. Anh/chị vui lòng diễn đạt lại.', kind: 'fallback' };
-    if (/(?:đã|sẽ)[\s\S]{0,35}(?:nhắc|hẹn|lịch)|(?:lịch|lời nhắc)[\s\S]{0,35}(?:đã|thành công)/iu.test(response.text)) return { text: REMINDER_CLARIFICATION, kind: 'ai' };
+    if (/^(?:em|tôi|mình|bot)?\s*(?:đã|vừa)\s+(?:tạo|đặt|lưu)\s+(?:lịch|lời nhắc)\b/iu.test(response.text.trim())) return { text: REMINDER_CLARIFICATION, kind: 'ai' };
     return { text: redactForAi(response.text, [context.senderUid, context.threadId]), kind: 'ai' };
   }
   private async deliver(id: string, context: TurnContext, text: string, operational=false): Promise<void> {
